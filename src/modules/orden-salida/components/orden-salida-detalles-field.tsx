@@ -22,17 +22,22 @@ interface DetalleSalidaRow {
     lote: string;
     fechaCaducidad: string;
     disponible: number | null;
+    linea: string;
+}
+
+interface OrdenSalidaDetallesFieldProps {
+    bodegaId: string;
+    stocks: StockDisponible[];
+    tipoSalida?: string;
+    onLineasSeleccionadasChange?: (lineas: string[]) => void;
 }
 
 export function OrdenSalidaDetallesField({
     bodegaId,
     stocks,
-    tipoSalida = "Consumo Interno"
-}: {
-    bodegaId: string;
-    stocks: StockDisponible[];
-    tipoSalida?: string;
-}): React.ReactElement {
+    tipoSalida = "Consumo Interno",
+    onLineasSeleccionadasChange
+}: OrdenSalidaDetallesFieldProps): React.ReactElement {
     const [nextId, setNextId] = useState(2);
     const [detalles, setDetalles] = useState<DetalleSalidaRow[]>([crearDetalleInicial(1)]);
     const esMerma = tipoSalida.trim().toLowerCase() === "merma";
@@ -61,7 +66,8 @@ export function OrdenSalidaDetallesField({
             productoId: String(stock.productoId),
             lote: stock.lote,
             fechaCaducidad: fechaFormat,
-            disponible: stock.cantidadDisponible
+            disponible: stock.cantidadDisponible,
+            linea: stock.producto.linea
         };
     }), [stocksFiltrados]);
     const opcionesPorId = useMemo(() => new Map(opciones.map((opcion) => [opcion.value, opcion])), [opciones]);
@@ -70,6 +76,13 @@ export function OrdenSalidaDetallesField({
         setNextId(2);
         setDetalles([crearDetalleInicial(1)]);
     }, [bodegaId, esMerma]);
+
+    useEffect(() => {
+        const lineas = Array.from(new Set(
+            detalles.map((detalle) => detalle.linea).filter((linea) => linea.length > 0)
+        ));
+        onLineasSeleccionadasChange?.(lineas);
+    }, [detalles, onLineasSeleccionadasChange]);
 
     function agregarDetalle(): void {
         setDetalles((actuales) => [...actuales, crearDetalleInicial(nextId)]);
@@ -93,7 +106,8 @@ export function OrdenSalidaDetallesField({
                 productoId: opcion?.productoId ?? "",
                 lote: opcion?.lote ?? "",
                 fechaCaducidad: opcion?.fechaCaducidad ?? "",
-                disponible: opcion?.disponible ?? null
+                disponible: opcion?.disponible ?? null,
+                linea: opcion?.linea ?? ""
             };
         }));
     }
@@ -174,7 +188,8 @@ function crearDetalleInicial(id: number): DetalleSalidaRow {
         productoId: "",
         lote: "",
         fechaCaducidad: "",
-        disponible: null
+        disponible: null,
+        linea: ""
     };
 }
 
