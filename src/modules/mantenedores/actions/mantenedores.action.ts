@@ -9,8 +9,13 @@ import { ROL_ADMINISTRADOR } from "@/config/auth";
 
 // lib
 import { puedeAdministrar, requireSessionUser } from "@/shared/lib/auth";
+import { bloquearBodegasPorId } from "@/shared/lib/compatibilidad-stock-transaccional";
 import { AuditLogger } from "@/shared/lib/logger";
 import { prisma } from "@/shared/lib/prisma";
+import {
+    obtenerMensajeIncompatibilidad,
+    sonProductosCompatiblesConBodega
+} from "@/shared/utils/compatibilidad-bodega-producto";
 
 // schemas
 import {
@@ -292,15 +297,36 @@ export async function editarBodega(prevState: ActionState, formData: FormData): 
             cambios.estado = { antes: previo.estado, despues: parsed.estado };
         }
 
-        await prisma.bodega.update({
-            where: { id: parsed.id },
-            data: {
-                nombre: parsed.nombre,
-                centroId: parsed.centroId,
-                tipo: parsed.tipo,
-                estado: parsed.estado
-            }
-        });
+        const datosBodega = {
+            nombre: parsed.nombre,
+            centroId: parsed.centroId,
+            tipo: parsed.tipo,
+            estado: parsed.estado
+        };
+
+        if (previo.tipo !== parsed.tipo) {
+            await prisma.$transaction(async (tx) => {
+                await bloquearBodegasPorId(tx, [parsed.id]);
+                const stockPositivo = await tx.stock.findMany({
+                    where: { bodegaId: parsed.id, cantidadDisponible: { gt: 0 } },
+                    include: { producto: { select: { linea: true } } }
+                });
+
+                if (!sonProductosCompatiblesConBodega(parsed.tipo, stockPositivo.map((stock) => stock.producto))) {
+                    throw new Error(obtenerMensajeIncompatibilidad(parsed.tipo));
+                }
+
+                await tx.bodega.update({
+                    where: { id: parsed.id },
+                    data: datosBodega
+                });
+            });
+        } else {
+            await prisma.bodega.update({
+                where: { id: parsed.id },
+                data: datosBodega
+            });
+        }
 
         await AuditLogger.log({
             usuarioId: user.id,
