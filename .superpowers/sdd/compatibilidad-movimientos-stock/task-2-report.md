@@ -69,3 +69,32 @@ La versión inicial decidía abrir la transacción a partir de `previo.tipo`, le
 - Ninguna rama vuelve a ejecutar `bodega.update` fuera de la transacción, por lo que un formulario con tipo obsoleto no puede sobrescribir un cambio concurrido sin la validación de stock.
 - La regla R-03, autenticación, Zod y auditoría permanecen en su flujo existente; no se modificaron movimientos ni UI.
 - No se repitió la suite global en este round: el solicitante indicó que la focalizada y TypeScript cubrían la corrección.
+
+## Fix round 2 — Edición de bodegas inactivas
+
+### Causa
+
+El bloqueo de todas las actualizaciones de bodega introducido en el round 1 usaba el comportamiento predeterminado del helper, que rechaza filas inactivas. Esto impedía editar los datos administrativos o reactivar una bodega inactiva.
+
+### Archivos
+
+- `src/shared/lib/compatibilidad-stock-transaccional.ts`
+  - Amplía `bloquearBodegasPorId` con la opción explícita `permitirInactivas`, que por defecto es falsa y conserva el rechazo existente.
+- `src/modules/mantenedores/actions/mantenedores.action.ts`
+  - `editarBodega` es el único consumidor que solicita `permitirInactivas: true`; conserva el mismo helper y el mismo `FOR UPDATE`.
+- `src/__tests__/compatibilidad-stock-transaccional.test.ts`
+  - Conserva y nombra explícitamente la cobertura del rechazo predeterminado, y añade la aceptación con la opción explícita.
+- `src/__tests__/mantenedores-crud.action.test.ts`
+  - Añade edición de nombre y reactivación de una bodega inactiva bajo el bloqueo.
+
+### TDD
+
+- RED: `npm test -- src/__tests__/mantenedores-crud.action.test.ts src/__tests__/compatibilidad-stock-transaccional.test.ts` falló 3 de 29: el helper rechazó aun con la opción y ambas ediciones inactivas devolvieron error.
+- GREEN: el mismo comando terminó con 2 archivos y `29 passed`.
+- Tipos: `npx tsc --noEmit` terminó con código 0.
+
+### Auto-revisión
+
+- El valor predeterminado del helper mantiene bloqueados los movimientos y `bloquearYValidarAcreditaciones` frente a una bodega inactiva; esos consumidores no pasan la nueva opción.
+- Solo `editarBodega` permite tomar el bloqueo de una bodega inactiva, sin duplicar la consulta SQL ni debilitar la validación de compatibilidad tras el bloqueo.
+- No se ejecutó la suite global en este round, conforme al alcance indicado; se ejecutaron ambas pruebas focalizadas y TypeScript.

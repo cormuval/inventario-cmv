@@ -506,6 +506,91 @@ describe("Mantenedores CRUD - Server Actions", () => {
             expect(prisma.bodega.update).not.toHaveBeenCalled();
         });
 
+        it("editarBodega: permite editar una bodega inactiva bajo el bloqueo", async () => {
+            vi.mocked(prisma.bodega.findUnique).mockResolvedValue({
+                id: "b-1",
+                nombre: "Bodega Cerrada",
+                centroId: "c-1",
+                tipo: "CLINICA",
+                estado: false
+            } as never);
+            vi.mocked(prisma.bodega.update).mockResolvedValue({ id: "b-1" } as never);
+            vi.mocked(bloquearBodegasPorId).mockImplementation(async (_tx, _ids, opciones) => {
+                if (!opciones?.permitirInactivas) {
+                    throw new Error("La bodega está inactiva.");
+                }
+
+                return new Map([["b-1", { tipo: "CLINICA", estado: false }]]);
+            });
+
+            const fd = new FormData();
+            fd.set("id", "b-1");
+            fd.set("nombre", "Bodega Cerrada Renombrada");
+            fd.set("centroId", "c-1");
+            fd.set("tipo", "CLINICA");
+
+            const res = await editarBodega(initialActionState, fd);
+
+            expect(res.ok).toBe(true);
+            expect(bloquearBodegasPorId).toHaveBeenCalledWith(
+                prisma,
+                ["b-1"],
+                { permitirInactivas: true }
+            );
+            expect(prisma.bodega.update).toHaveBeenCalledWith({
+                where: { id: "b-1" },
+                data: {
+                    nombre: "Bodega Cerrada Renombrada",
+                    centroId: "c-1",
+                    tipo: "CLINICA",
+                    estado: false
+                }
+            });
+        });
+
+        it("editarBodega: permite reactivar una bodega inactiva bajo el bloqueo", async () => {
+            vi.mocked(prisma.bodega.findUnique).mockResolvedValue({
+                id: "b-1",
+                nombre: "Bodega Cerrada",
+                centroId: "c-1",
+                tipo: "CLINICA",
+                estado: false
+            } as never);
+            vi.mocked(prisma.bodega.update).mockResolvedValue({ id: "b-1" } as never);
+            vi.mocked(bloquearBodegasPorId).mockImplementation(async (_tx, _ids, opciones) => {
+                if (!opciones?.permitirInactivas) {
+                    throw new Error("La bodega está inactiva.");
+                }
+
+                return new Map([["b-1", { tipo: "CLINICA", estado: false }]]);
+            });
+
+            const fd = new FormData();
+            fd.set("id", "b-1");
+            fd.set("nombre", "Bodega Cerrada");
+            fd.set("centroId", "c-1");
+            fd.set("tipo", "CLINICA");
+            fd.set("estado", "true");
+
+            const res = await editarBodega(initialActionState, fd);
+
+            expect(res.ok).toBe(true);
+            expect(bloquearBodegasPorId).toHaveBeenCalledWith(
+                prisma,
+                ["b-1"],
+                { permitirInactivas: true }
+            );
+            expect(prisma.bodega.update).toHaveBeenCalledWith({
+                where: { id: "b-1" },
+                data: {
+                    nombre: "Bodega Cerrada",
+                    centroId: "c-1",
+                    tipo: "CLINICA",
+                    estado: true
+                }
+            });
+        });
+
         it("crearBodega: rechaza un tipo de bodega desconocido", async () => {
             const fd = new FormData();
             fd.set("nombre", "Bodega Inválida");

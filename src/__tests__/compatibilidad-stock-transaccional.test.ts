@@ -65,12 +65,20 @@ describe("compatibilidad de stock transaccional", () => {
         );
     });
 
-    it("rechaza cuando una bodega bloqueada está inactiva", async () => {
+    it("rechaza por defecto cuando una bodega bloqueada está inactiva", async () => {
         const { tx } = crearTransaccion([{ id: "bodega-inactiva", tipo: "CLINICA", estado: false }]);
 
         await expect(bloquearBodegasPorId(tx, ["bodega-inactiva"])).rejects.toThrow(
             "La bodega está inactiva."
         );
+    });
+
+    it("permite bloquear una bodega inactiva solo con la opción explícita", async () => {
+        const { tx } = crearTransaccion([{ id: "bodega-inactiva", tipo: "CLINICA", estado: false }]);
+
+        await expect(
+            bloquearBodegasPorId(tx, ["bodega-inactiva"], { permitirInactivas: true })
+        ).resolves.toEqual(new Map([["bodega-inactiva", { tipo: "CLINICA", estado: false }]]));
     });
 
     it("relee una sola vez las líneas de todos los productos acreditados y devuelve esa instantánea", async () => {

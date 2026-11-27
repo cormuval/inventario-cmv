@@ -305,7 +305,7 @@ export async function editarBodega(prevState: ActionState, formData: FormData): 
         };
 
         await prisma.$transaction(async (tx) => {
-            const bodegasBloqueadas = await bloquearBodegasPorId(tx, [parsed.id]);
+            const bodegasBloqueadas = await bloquearBodegasPorId(tx, [parsed.id], { permitirInactivas: true });
             const bodegaBloqueada = bodegasBloqueadas.get(parsed.id);
 
             if (!bodegaBloqueada) {

@@ -20,9 +20,14 @@ interface Acreditacion {
     productoIds: readonly number[];
 }
 
+interface OpcionesBloqueoBodegas {
+    permitirInactivas?: boolean;
+}
+
 export async function bloquearBodegasPorId(
     tx: Prisma.TransactionClient,
-    bodegaIds: readonly string[]
+    bodegaIds: readonly string[],
+    opciones: OpcionesBloqueoBodegas = {}
 ): Promise<Map<string, BodegaBloqueada>> {
     const idsOrdenados = [...new Set(bodegaIds)].sort();
 
@@ -49,7 +54,7 @@ export async function bloquearBodegasPorId(
         throw new Error("La bodega no existe.");
     }
 
-    if ([...bodegasPorId.values()].some((bodega) => !bodega.estado)) {
+    if (!opciones.permitirInactivas && [...bodegasPorId.values()].some((bodega) => !bodega.estado)) {
         throw new Error("La bodega está inactiva.");
     }
 
