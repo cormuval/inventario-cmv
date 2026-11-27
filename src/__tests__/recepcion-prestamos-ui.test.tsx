@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RecepcionPrestamoView } from "@/modules/orden-entrada/components/recepcion-prestamo-view";
 import * as actions from "@/modules/orden-entrada/actions/recepcion-prestamos.action";
@@ -113,5 +113,75 @@ describe("RecepcionPrestamoView UI", () => {
         const selector = await screen.findByLabelText(/bodega de destino/i);
         expect(within(selector).getByRole("option", { name: "Farmacia Playa Ancha" })).toBeInTheDocument();
         expect(within(selector).queryByRole("option", { name: "Aseo Playa Ancha" })).not.toBeInTheDocument();
+    });
+
+    it("descarta la bodega sugerida incompatible y confirma con una opción compatible", async () => {
+        vi.mocked(actions.buscarPrestamoPorCodigoAction).mockResolvedValue({
+            ok: true,
+            message: "Localizado",
+            prestamo: {
+                ...mockPrestamoDetalle,
+                bodegaDestinoSugeridaId: "b-pa-3"
+            }
+        });
+        vi.mocked(actions.confirmarRecepcionPrestamoAction).mockResolvedValue({
+            ok: true,
+            message: "Recepcionado"
+        });
+
+        const user = userEvent.setup();
+        render(<RecepcionPrestamoView bodegasDisponibles={mockBodegas} />);
+        await user.type(screen.getByPlaceholderText("Ej: K94J2Q8"), "K94J2Q8");
+        await user.click(screen.getByRole("button", { name: /localizar envío/i }));
+
+        const selector = await screen.findByLabelText(/bodega de destino/i);
+        await user.click(screen.getByRole("button", { name: /confirmar recepción e ingresar a bodega/i }));
+
+        expect(selector).toHaveValue("b-pa-1");
+        expect(actions.confirmarRecepcionPrestamoAction).toHaveBeenCalledWith(expect.objectContaining({
+            bodegaDestinoId: "b-pa-1"
+        }));
+    });
+
+    it("limpia un destino previo cuando el filtro queda vacío y nunca lo envía", async () => {
+        vi.mocked(actions.buscarPrestamoPorCodigoAction).mockResolvedValue({
+            ok: true,
+            message: "Localizado",
+            prestamo: {
+                ...mockPrestamoDetalle,
+                bodegaDestinoSugeridaId: "b-pa-3"
+            }
+        });
+
+        const user = userEvent.setup();
+        const { container } = render(<RecepcionPrestamoView bodegasDisponibles={[mockBodegas[2]]} />);
+        await user.type(screen.getByPlaceholderText("Ej: K94J2Q8"), "K94J2Q8");
+        await user.click(screen.getByRole("button", { name: /localizar envío/i }));
+
+        expect(await screen.findByText(/no hay bodegas compatibles con los productos/i)).toBeInTheDocument();
+        await act(async () => {
+            fireEvent.submit(container.querySelector("form:last-of-type") as HTMLFormElement);
+        });
+
+        expect(actions.confirmarRecepcionPrestamoAction).not.toHaveBeenCalled();
+    });
+
+    it("distingue la falta de bodegas asignadas de la falta de bodegas compatibles", async () => {
+        vi.mocked(actions.buscarPrestamoPorCodigoAction).mockResolvedValue({
+            ok: true,
+            message: "Localizado",
+            prestamo: mockPrestamoDetalle
+        });
+
+        const user = userEvent.setup();
+        const { rerender } = render(<RecepcionPrestamoView bodegasDisponibles={[]} />);
+        await user.type(screen.getByPlaceholderText("Ej: K94J2Q8"), "K94J2Q8");
+        await user.click(screen.getByRole("button", { name: /localizar envío/i }));
+
+        expect(await screen.findByText(/no tienes bodegas asignadas o disponibles en el centro/i)).toBeInTheDocument();
+
+        rerender(<RecepcionPrestamoView bodegasDisponibles={[mockBodegas[2]]} />);
+
+        expect(await screen.findByText(/no hay bodegas compatibles con los productos/i)).toBeInTheDocument();
     });
 });

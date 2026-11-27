@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // lib
 import * as authLib from "@/shared/lib/auth";
 import { validarCentroBodegaEnAlcance } from "@/shared/lib/inventario-alcance";
+import { bloquearYValidarAcreditaciones } from "@/shared/lib/compatibilidad-stock-transaccional";
 import { prisma } from "@/shared/lib/prisma";
 
 // actions
@@ -28,6 +29,10 @@ vi.mock("@/shared/lib/inventario-alcance", () => ({
 }));
 
 vi.mock("@/shared/lib/logger", () => ({ AuditLogger: { log: vi.fn() } }));
+
+vi.mock("@/shared/lib/compatibilidad-stock-transaccional", () => ({
+    bloquearYValidarAcreditaciones: vi.fn()
+}));
 
 vi.mock("@/shared/lib/prisma", () => ({
     prisma: {
@@ -77,6 +82,9 @@ describe("Recepción de Préstamos Intercentros (recepcion-prestamos.action)", (
     beforeEach(() => {
         vi.clearAllMocks();
         vi.mocked(authLib.requireSessionUser).mockResolvedValue(mockUserReceptor as never);
+        vi.mocked(bloquearYValidarAcreditaciones).mockResolvedValue(new Map([
+            [10, { linea: "Farmaco" }]
+        ]));
     });
 
     describe("buscarPrestamoPorCodigoAction", () => {
@@ -185,16 +193,56 @@ describe("Recepción de Préstamos Intercentros (recepcion-prestamos.action)", (
             expect(prisma.$transaction).not.toHaveBeenCalled();
         });
 
+        it("rechaza un préstamo mixto porque ninguna bodega puede recibir todos sus productos", async () => {
+            vi.mocked(prisma.ordenSalida.findFirst).mockResolvedValue({
+                ...mockOrdenEnTransito,
+                detalles: [
+                    mockOrdenEnTransito.detalles[0],
+                    {
+                        ...mockOrdenEnTransito.detalles[0],
+                        id: "det-aseo",
+                        productoId: 11,
+                        producto: {
+                            id: 11,
+                            descripcion: "Desinfectante",
+                            linea: "ASEO"
+                        }
+                    }
+                ]
+            } as never);
+            vi.mocked(prisma.bodega.findUnique).mockResolvedValue({
+                id: "bodega-pa-1",
+                nombre: "Farmacia Playa Ancha",
+                centroId: "centro-playa-ancha",
+                estado: true,
+                tipo: "CLINICA"
+            } as never);
+
+            const res = await confirmarRecepcionPrestamoAction({
+                codigo: "K94J2Q8",
+                bodegaDestinoId: "bodega-pa-1"
+            });
+
+            expect(res).toEqual({
+                ok: false,
+                message: "Los productos de aseo solo pueden ingresarse en bodegas de aseo."
+            });
+            expect(prisma.$transaction).not.toHaveBeenCalled();
+        });
+
         it("revalida tipo y líneas dentro de la transacción antes de acreditar stock", async () => {
             bodegaReceptoraActiva();
             const stockUpsert = vi.fn();
-            vi.mocked(prisma.$transaction).mockImplementation(async (callback) => callback({
-                bodega: { findUnique: vi.fn().mockResolvedValue({ tipo: "CLINICA" }) },
-                producto: { findMany: vi.fn().mockResolvedValue([{ linea: "ASEO" }]) },
-                ordenSalida: { updateMany: vi.fn() },
+            const updateMany = vi.fn();
+            const tx = {
+                ordenSalida: { updateMany },
                 stock: { upsert: stockUpsert },
                 ordenEntrada: { create: vi.fn() }
-            } as never));
+            };
+            vi.mocked(prisma.$transaction).mockImplementation(async (callback) => callback(tx as never));
+            vi.mocked(bloquearYValidarAcreditaciones).mockRejectedValueOnce(
+                new Error("Los productos de aseo solo pueden ingresarse en bodegas de aseo.")
+            );
 
             const res = await confirmarRecepcionPrestamoAction({
                 codigo: "K94J2Q8",
@@ -203,7 +251,41 @@ describe("Recepción de Préstamos Intercentros (recepcion-prestamos.action)", (
 
             expect(res.ok).toBe(false);
             expect(res.message).toContain("solo pueden ingresarse en bodegas de aseo");
+            expect(bloquearYValidarAcreditaciones).toHaveBeenCalledWith(tx, [{
+                bodegaId: "bodega-pa-1",
+                productoIds: [10]
+            }]);
+            expect(updateMany).not.toHaveBeenCalled();
             expect(stockUpsert).not.toHaveBeenCalled();
+        });
+
+        it("rechaza una reclasificación tras la búsqueda preliminar antes de confirmar o acreditar", async () => {
+            bodegaReceptoraActiva();
+            const mockUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+            const stockUpsert = vi.fn().mockResolvedValue({});
+            const ordenEntradaCreate = vi.fn().mockResolvedValue({ id: "ent-1" });
+            const tx = {
+                ordenSalida: { updateMany: mockUpdateMany },
+                stock: { upsert: stockUpsert },
+                ordenEntrada: { create: ordenEntradaCreate }
+            };
+            vi.mocked(prisma.$transaction).mockImplementation(async (callback) => callback(tx as never));
+            vi.mocked(bloquearYValidarAcreditaciones).mockRejectedValueOnce(
+                new Error("Los productos de aseo solo pueden ingresarse en bodegas de aseo.")
+            );
+
+            const res = await confirmarRecepcionPrestamoAction({
+                codigo: "K94J2Q8",
+                bodegaDestinoId: "bodega-pa-1"
+            });
+
+            expect(res).toEqual({
+                ok: false,
+                message: "Los productos de aseo solo pueden ingresarse en bodegas de aseo."
+            });
+            expect(mockUpdateMany).not.toHaveBeenCalled();
+            expect(stockUpsert).not.toHaveBeenCalled();
+            expect(ordenEntradaCreate).not.toHaveBeenCalled();
         });
 
         it("rechaza la recepción en una bodega fuera del alcance del usuario sin tocar el stock", async () => {

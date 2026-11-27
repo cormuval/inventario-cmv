@@ -8,6 +8,7 @@ import { ROL_ADMINISTRADOR } from "@/config/auth";
 
 // lib
 import { requireSessionUser, puedeOperarEntrada } from "@/shared/lib/auth";
+import { bloquearYValidarAcreditaciones } from "@/shared/lib/compatibilidad-stock-transaccional";
 import { validarCentroBodegaEnAlcance } from "@/shared/lib/inventario-alcance";
 import { AuditLogger } from "@/shared/lib/logger";
 import { prisma } from "@/shared/lib/prisma";
@@ -207,22 +208,10 @@ export async function confirmarRecepcionPrestamoAction(
         }
 
         await prisma.$transaction(async (tx) => {
-            const [bodegaDestinoActual, productosActuales] = await Promise.all([
-                tx.bodega.findUnique({
-                    where: { id: parsed.bodegaDestinoId },
-                    select: { tipo: true }
-                }),
-                tx.producto.findMany({
-                    where: { id: { in: orden.detalles.map((detalle) => detalle.productoId) } },
-                    select: { linea: true }
-                })
-            ]);
-            if (!bodegaDestinoActual) {
-                throw new Error("La bodega destino no existe.");
-            }
-            if (!sonProductosCompatiblesConBodega(bodegaDestinoActual.tipo, productosActuales)) {
-                throw new Error(obtenerMensajeIncompatibilidad(bodegaDestinoActual.tipo));
-            }
+            const productosBloqueados = await bloquearYValidarAcreditaciones(tx, [{
+                bodegaId: parsed.bodegaDestinoId,
+                productoIds: orden.detalles.map((detalle) => detalle.productoId)
+            }]);
 
             // 1. Actualización condicional atómica para prevenir race conditions / doble recepción
             const { count } = await tx.ordenSalida.updateMany({
@@ -281,7 +270,7 @@ export async function confirmarRecepcionPrestamoAction(
                     detalles: {
                         create: orden.detalles.map((d) => ({
                             productoId: d.productoId,
-                            categoria: d.producto.linea || "Clínico",
+                            categoria: productosBloqueados.get(d.productoId)?.linea ?? "Clínico",
                             fechaCaducidad: d.fechaCaducidad,
                             cantidad: d.cantidad,
                             lote: d.lote
