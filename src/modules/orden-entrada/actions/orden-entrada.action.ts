@@ -8,6 +8,7 @@ import { requireSessionUser, puedeOperarEntrada } from "@/shared/lib/auth";
 import { obtenerAlcanceInventario, validarCentroBodegaEnAlcance } from "@/shared/lib/inventario-alcance";
 import { AuditLogger } from "@/shared/lib/logger";
 import { prisma } from "@/shared/lib/prisma";
+import { bloquearYValidarAcreditaciones } from "@/shared/lib/compatibilidad-stock-transaccional";
 
 // schemas
 import { crearOrdenEntradaSchema, ordenEntradaDetalleFormSchema } from "@/modules/orden-entrada/schemas/orden-entrada.schema";
@@ -58,6 +59,10 @@ export async function crearOrdenEntrada(prevState: ActionState, formData: FormDa
         }
 
         const orden = await prisma.$transaction(async (tx) => {
+            const categoriasBloqueadas = await bloquearYValidarAcreditaciones(tx, [{
+                bodegaId: parsed.bodegaId,
+                productoIds: parsed.detalles.map((detalle) => detalle.productoId)
+            }]);
             const nuevaOrden = await tx.ordenEntrada.create({
                 data: {
                     fecha: parsed.fecha,
@@ -71,14 +76,14 @@ export async function crearOrdenEntrada(prevState: ActionState, formData: FormDa
             });
 
             for (const detalle of parsed.detalles) {
-                const categoria = categoriasPorProducto.get(detalle.productoId);
-                if (!categoria) {
+                const productoBloqueado = categoriasBloqueadas.get(detalle.productoId);
+                if (!productoBloqueado) {
                     throw new Error("Uno de los productos seleccionados no existe o esta inactivo.");
                 }
                 await tx.ordenEntradaDetalle.create({
                     data: {
                         ...detalle,
-                        categoria,
+                        categoria: productoBloqueado.linea,
                         ordenEntradaId: nuevaOrden.id
                     }
                 });
@@ -146,6 +151,14 @@ export async function actualizarDetalleEntrada(detalleId: string, formData: Form
         }
 
         await prisma.$transaction(async (tx) => {
+            const productosBloqueados = await bloquearYValidarAcreditaciones(tx, [{
+                bodegaId: previo.ordenEntrada.bodegaId,
+                productoIds: [parsed.productoId]
+            }]);
+            const productoBloqueado = productosBloqueados.get(parsed.productoId);
+            if (!productoBloqueado) {
+                throw new Error("El producto seleccionado no existe o esta inactivo.");
+            }
             await revertirEntradaStock(tx, {
                 productoId: previo.productoId,
                 bodegaId: previo.ordenEntrada.bodegaId,
@@ -153,7 +166,10 @@ export async function actualizarDetalleEntrada(detalleId: string, formData: Form
                 lote: previo.lote,
                 fechaCaducidad: previo.fechaCaducidad
             });
-            await tx.ordenEntradaDetalle.update({ where: { id: detalleId }, data: { ...parsed, categoria } });
+            await tx.ordenEntradaDetalle.update({
+                where: { id: detalleId },
+                data: { ...parsed, categoria: productoBloqueado.linea }
+            });
             await aplicarEntradaStock(tx, {
                 productoId: parsed.productoId,
                 bodegaId: previo.ordenEntrada.bodegaId,
