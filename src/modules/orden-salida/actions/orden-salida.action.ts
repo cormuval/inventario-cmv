@@ -10,6 +10,7 @@ import { obtenerAlcanceInventario, validarCentroBodegaEnAlcance, validarLecturaC
 import { AuditLogger } from "@/shared/lib/logger";
 import type { ResultadoCorreo } from "@/shared/lib/correo";
 import { prisma } from "@/shared/lib/prisma";
+import { bloquearYValidarAcreditaciones } from "@/shared/lib/compatibilidad-stock-transaccional";
 
 // constants
 import { esUnidadMerma } from "@/modules/orden-salida/constants/destinos";
@@ -196,7 +197,13 @@ export async function crearOrdenSalida(prevState: ActionState, formData: FormDat
         while (intentos < 3) {
             try {
                 orden = await prisma.$transaction(async (tx) => {
-                    if (bodegaDestinoId && (esTraspasoBodega || esAOtroCentro)) {
+                    if (esTraspasoBodega && bodegaDestinoId) {
+                        await bloquearYValidarAcreditaciones(tx, [
+                            { bodegaId: parsed.bodegaId, productoIds: [] },
+                            { bodegaId: bodegaDestinoId, productoIds: parsed.detalles.map((detalle) => detalle.productoId) }
+                        ]);
+                    } else if (esAOtroCentro && bodegaDestinoId) {
+                        // La emisión no acredita la bodega sugerida; su validación definitiva sucede al recibir el préstamo.
                         await asegurarCompatibilidadDestino(tx, bodegaDestinoId, parsed.detalles);
                     }
                     const nuevaOrden = await tx.ordenSalida.create({
@@ -379,9 +386,10 @@ export async function actualizarDetalleSalida(detalleId: string, formData: FormD
         }
 
         await prisma.$transaction(async (tx) => {
-            if (esTraspaso && bodegaDestinoId) {
-                await asegurarCompatibilidadDestino(tx, bodegaDestinoId, [parsed]);
-            }
+            await bloquearYValidarAcreditaciones(tx, [
+                { bodegaId: previo.ordenSalida.bodegaId, productoIds: [previo.productoId] },
+                ...(esTraspaso && bodegaDestinoId ? [{ bodegaId: bodegaDestinoId, productoIds: [parsed.productoId] }] : [])
+            ]);
             await devolverStock(tx, {
                 productoId: previo.productoId,
                 bodegaId: previo.ordenSalida.bodegaId,
@@ -476,6 +484,10 @@ export async function eliminarDetalleSalida(detalleId: string): Promise<ActionSt
         }
 
         await prisma.$transaction(async (tx) => {
+            await bloquearYValidarAcreditaciones(tx, [
+                { bodegaId: detalle.ordenSalida.bodegaId, productoIds: [detalle.productoId] },
+                ...(esTraspaso && bodegaDestinoId ? [{ bodegaId: bodegaDestinoId, productoIds: [] }] : [])
+            ]);
             await devolverStock(tx, {
                 productoId: detalle.productoId,
                 bodegaId: detalle.ordenSalida.bodegaId,
@@ -718,6 +730,10 @@ export async function anularPrestamoAction(ordenSalidaId: string, motivo: string
         }
 
         await prisma.$transaction(async (tx) => {
+            await bloquearYValidarAcreditaciones(tx, [{
+                bodegaId: orden.bodegaId,
+                productoIds: orden.detalles.map((detalle) => detalle.productoId)
+            }]);
             const { count } = await tx.ordenSalida.updateMany({
                 where: {
                     id: orden.id,

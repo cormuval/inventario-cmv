@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // lib
 import * as authLib from "@/shared/lib/auth";
+import { bloquearYValidarAcreditaciones } from "@/shared/lib/compatibilidad-stock-transaccional";
 import { prisma } from "@/shared/lib/prisma";
 
 // actions
@@ -37,6 +38,10 @@ vi.mock("@/shared/lib/inventario-alcance", () => ({
 }));
 
 vi.mock("@/shared/lib/logger", () => ({ AuditLogger: { log: vi.fn() } }));
+
+vi.mock("@/shared/lib/compatibilidad-stock-transaccional", () => ({
+    bloquearYValidarAcreditaciones: vi.fn()
+}));
 
 vi.mock("@/shared/lib/prisma", () => ({
     prisma: {
@@ -120,6 +125,7 @@ describe("Emisión y Gestión de Traspaso / Préstamo Intercentros (orden-salida
         vi.clearAllMocks();
         sesionOperador();
         vi.mocked(prisma.producto.findMany).mockResolvedValue([{ id: 101, linea: "CLINICO" }] as never);
+        vi.mocked(bloquearYValidarAcreditaciones).mockResolvedValue(new Map());
     });
 
     const initialState = { ok: false, message: "" };
@@ -164,6 +170,24 @@ describe("Emisión y Gestión de Traspaso / Préstamo Intercentros (orden-salida
             vi.mocked(prisma.producto.findMany).mockResolvedValue([{ id: 101, linea: "ASEO" }] as never);
 
             const res = await crearOrdenSalida(initialState, crearFormDataIntercentro());
+
+            expect(res.ok).toBe(false);
+            expect(res.message).toContain("solo pueden ingresarse en bodegas de aseo");
+            expect(prisma.$transaction).not.toHaveBeenCalled();
+        });
+
+        it("rechaza íntegramente una emisión mixta con un detalle compatible y otro incompatible", async () => {
+            vi.mocked(prisma.producto.findMany).mockResolvedValue([
+                { id: 101, linea: "CLINICO" },
+                { id: 102, linea: "ASEO" }
+            ] as never);
+            const formData = crearFormDataIntercentro();
+            formData.append("productoId", "102");
+            formData.append("cantidad", "3");
+            formData.append("lote", "LOT-ASEO");
+            formData.append("fechaCaducidad", "2027-12-31");
+
+            const res = await crearOrdenSalida(initialState, formData);
 
             expect(res.ok).toBe(false);
             expect(res.message).toContain("solo pueden ingresarse en bodegas de aseo");
@@ -381,6 +405,44 @@ describe("Emisión y Gestión de Traspaso / Préstamo Intercentros (orden-salida
                 })
             });
             expect(mockStockUpsert).toHaveBeenCalledTimes(1);
+        });
+
+        it("rechaza la anulación sin cambiar estado ni stock si la bodega original fue reclasificada incompatible", async () => {
+            vi.mocked(prisma.ordenSalida.findUnique).mockResolvedValue({
+                id: "ord-reversion-incompatible",
+                centroId: "centro-1",
+                bodegaId: "b1",
+                centroDestinoId: "centro-2",
+                codigoRecepcion: "K94J2Q8",
+                estadoPrestamo: "EN_TRANSITO",
+                tipoSalida: "A Otros Centros",
+                detalles: [{
+                    id: "det-1",
+                    productoId: 101,
+                    cantidad: 5,
+                    lote: "LOT-1",
+                    fechaCaducidad: new Date("2027-10-10")
+                }]
+            } as never);
+            vi.mocked(bloquearYValidarAcreditaciones).mockRejectedValue(
+                new Error("Los productos de aseo solo pueden ingresarse en bodegas de aseo.")
+            );
+            const tx = {
+                ordenSalida: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+                stock: { upsert: vi.fn() }
+            };
+            vi.mocked(prisma.$transaction).mockImplementation(async (callback) => callback(tx as never));
+
+            const res = await anularPrestamoAction("ord-reversion-incompatible", "Extravío en transporte terrestre");
+
+            expect(res.ok).toBe(false);
+            expect(res.message).toContain("solo pueden ingresarse en bodegas de aseo");
+            expect(bloquearYValidarAcreditaciones).toHaveBeenCalledWith(tx, [{
+                bodegaId: "b1",
+                productoIds: [101]
+            }]);
+            expect(tx.ordenSalida.updateMany).not.toHaveBeenCalled();
+            expect(tx.stock.upsert).not.toHaveBeenCalled();
         });
 
         it("rechaza si el préstamo ya fue procesado concurrentemente al anular", async () => {

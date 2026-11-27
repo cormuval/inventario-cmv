@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // lib
 import * as authLib from "@/shared/lib/auth";
+import { bloquearYValidarAcreditaciones } from "@/shared/lib/compatibilidad-stock-transaccional";
 import { prisma } from "@/shared/lib/prisma";
 
 // utils
@@ -34,6 +35,10 @@ vi.mock("@/shared/lib/inventario-alcance", () => ({
 }));
 
 vi.mock("@/shared/lib/logger", () => ({ AuditLogger: { log: vi.fn() } }));
+
+vi.mock("@/shared/lib/compatibilidad-stock-transaccional", () => ({
+    bloquearYValidarAcreditaciones: vi.fn()
+}));
 
 vi.mock("@/modules/orden-salida/utils/notificar-prestamo", () => ({
     notificarPrestamoEnviado: vi.fn().mockResolvedValue(undefined)
@@ -76,6 +81,7 @@ describe("Validación de Destinos y Bodega Destino en Órdenes de Salida", () =>
         vi.mocked(prisma.bodega.findFirst).mockResolvedValue(bodegaOrigen as never);
         vi.mocked(prisma.encargadosBodega.findMany).mockResolvedValue([]);
         vi.mocked(prisma.producto.findMany).mockResolvedValue([{ id: 1, linea: "CLINICO" }] as never);
+        vi.mocked(bloquearYValidarAcreditaciones).mockResolvedValue(new Map());
     });
 
     describe("Consumo Interno — Validación contra tabla Unidad", () => {
@@ -135,6 +141,7 @@ describe("Validación de Destinos y Bodega Destino en Órdenes de Salida", () =>
 
             expect(res.ok).toBe(true);
             expect(res.id).toBe("ord-1");
+            expect(bloquearYValidarAcreditaciones).not.toHaveBeenCalled();
         });
 
         it("rechaza Consumo Interno si el destino es una causal de merma", async () => {
@@ -190,6 +197,7 @@ describe("Validación de Destinos y Bodega Destino en Órdenes de Salida", () =>
 
             expect(res.message).not.toMatch(/no es válida/i);
             expect(prisma.$transaction).toHaveBeenCalled();
+            expect(bloquearYValidarAcreditaciones).not.toHaveBeenCalled();
         });
     });
 
