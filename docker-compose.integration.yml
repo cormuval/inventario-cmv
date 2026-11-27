@@ -14,5 +14,7 @@ services:
             timeout: 5s
             retries: 30
             start_period: 10s
+        volumes:
+            - ./scripts/mysql-integration-init/001-performance-schema.sql:/docker-entrypoint-initdb.d/001-performance-schema.sql:ro
         tmpfs:
             - /var/lib/mysql

@@ -10,11 +10,15 @@ import {
     crearOrdenSalidaTransaccional
 } from "@/modules/orden-salida/utils/orden-salida-transaccional";
 
+// scripts
+import { validarDatabaseUrlIntegracion } from "../../../scripts/stock-integration-database-url";
+
 const databaseUrl = process.env.DATABASE_URL;
 
-if (process.env.STOCK_INTEGRATION_TESTS !== "1" || !databaseUrl || databaseUrl.includes(":3308/")) {
+if (process.env.STOCK_INTEGRATION_TESTS !== "1" || !databaseUrl) {
     throw new Error("La suite de concurrencia requiere el runner dedicado y nunca puede usar la base local del puerto 3308.");
 }
+validarDatabaseUrlIntegracion(databaseUrl);
 
 const movimientoDb = new PrismaClient({ datasourceUrl: databaseUrl });
 const reclasificacionDb = new PrismaClient({ datasourceUrl: databaseUrl });
@@ -37,10 +41,24 @@ interface EscenarioBase {
 }
 
 interface ResultadoCompetencia<TPrimary, TSecondary> {
-    estadoSecundariaMientrasPrimariaRetiene: "pending" | "settled";
+    lockWait: LockWaitEvidence;
     primaria: PromiseSettledResult<TPrimary>;
     secundaria: PromiseSettledResult<TSecondary>;
 }
+
+interface LockWaitEvidence {
+    requestingConnectionId: string;
+    blockingConnectionId: string;
+    objectSchema: string;
+    objectName: string;
+    lockType: string;
+    lockMode: string;
+    lockStatus: string;
+}
+
+type LockWaitEsperado =
+    | { requestingConnectionId: string; blockingConnectionId: string }
+    | { connectionIds: readonly [string, string] };
 
 function deferred<T>(): Deferred<T> {
     let resolve!: Deferred<T>["resolve"];
@@ -53,14 +71,77 @@ function deferred<T>(): Deferred<T> {
     return { promise, resolve, reject };
 }
 
-async function estadoTras<T>(promise: Promise<T>, milliseconds = 250): Promise<"pending" | "settled"> {
-    return Promise.race([
-        promise.then(
-            () => "settled" as const,
-            () => "settled" as const
-        ),
-        new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), milliseconds))
-    ]);
+async function obtenerConnectionId(tx: Prisma.TransactionClient): Promise<string> {
+    const rows = await tx.$queryRaw<Array<{ connectionId: bigint }>>(
+        Prisma.sql`SELECT CONNECTION_ID() AS connectionId`
+    );
+    const connectionId = rows[0]?.connectionId;
+
+    if (connectionId === undefined) {
+        throw new Error("MySQL no devolvió CONNECTION_ID() para la transacción de integración.");
+    }
+
+    return String(connectionId);
+}
+
+async function consultarLockWaitsBodega(observerClient: PrismaClient): Promise<LockWaitEvidence[]> {
+    return observerClient.$queryRaw<LockWaitEvidence[]>(Prisma.sql`
+        SELECT
+            CAST(requestingThread.PROCESSLIST_ID AS CHAR) AS requestingConnectionId,
+            CAST(blockingThread.PROCESSLIST_ID AS CHAR) AS blockingConnectionId,
+            requestedLock.OBJECT_SCHEMA AS objectSchema,
+            requestedLock.OBJECT_NAME AS objectName,
+            requestedLock.LOCK_TYPE AS lockType,
+            requestedLock.LOCK_MODE AS lockMode,
+            requestedLock.LOCK_STATUS AS lockStatus
+        FROM performance_schema.data_lock_waits AS lockWait
+        INNER JOIN performance_schema.threads AS requestingThread
+            ON requestingThread.THREAD_ID = lockWait.REQUESTING_THREAD_ID
+        INNER JOIN performance_schema.threads AS blockingThread
+            ON blockingThread.THREAD_ID = lockWait.BLOCKING_THREAD_ID
+        INNER JOIN performance_schema.data_locks AS requestedLock
+            ON requestedLock.ENGINE = lockWait.ENGINE
+            AND requestedLock.ENGINE_LOCK_ID = lockWait.REQUESTING_ENGINE_LOCK_ID
+        WHERE requestedLock.OBJECT_SCHEMA = 'inventario_integration'
+            AND requestedLock.OBJECT_NAME = 'Bodega'
+    `);
+}
+
+function coincideLockWait(lockWait: LockWaitEvidence, esperado: LockWaitEsperado): boolean {
+    if ("connectionIds" in esperado) {
+        const [primera, segunda] = esperado.connectionIds;
+        return (lockWait.requestingConnectionId === primera && lockWait.blockingConnectionId === segunda)
+            || (lockWait.requestingConnectionId === segunda && lockWait.blockingConnectionId === primera);
+    }
+
+    return lockWait.requestingConnectionId === esperado.requestingConnectionId
+        && lockWait.blockingConnectionId === esperado.blockingConnectionId;
+}
+
+async function esperarLockWaitBodega(
+    observerClient: PrismaClient,
+    esperado: LockWaitEsperado,
+    timeoutMs = 5_000
+): Promise<LockWaitEvidence> {
+    const inicio = Date.now();
+    let ultimoMuestreo: LockWaitEvidence[] = [];
+
+    while (Date.now() - inicio < timeoutMs) {
+        ultimoMuestreo = await consultarLockWaitsBodega(observerClient);
+        const lockWait = ultimoMuestreo.find((candidato) => coincideLockWait(candidato, esperado));
+
+        if (lockWait) {
+            return lockWait;
+        }
+
+        // El intervalo solo evita sondeo intensivo; la evidencia es la fila LOCK WAIT observada arriba.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    throw new Error(
+        `No se observó LOCK WAIT de MySQL sobre inventario_integration.Bodega en ${timeoutMs} ms. `
+        + `Conexiones esperadas: ${JSON.stringify(esperado)}. Último muestreo: ${JSON.stringify(ultimoMuestreo)}.`
+    );
 }
 
 async function competirConPrimariaRetenida<TPrimary, TSecondary>(
@@ -69,30 +150,106 @@ async function competirConPrimariaRetenida<TPrimary, TSecondary>(
     secondaryClient: PrismaClient,
     secondaryOperation: (tx: Prisma.TransactionClient) => Promise<TSecondary>
 ): Promise<ResultadoCompetencia<TPrimary, TSecondary>> {
-    const primaryReady = deferred<void>();
+    const primaryReady = deferred<string>();
     const releasePrimary = deferred<void>();
-    const secondaryStarted = deferred<void>();
+    const secondaryConnected = deferred<string>();
 
     const primaryPromise = primaryClient.$transaction(async (tx) => {
+        const connectionId = await obtenerConnectionId(tx);
         const result = await primaryOperation(tx);
-        primaryReady.resolve();
+        primaryReady.resolve(connectionId);
         await releasePrimary.promise;
         return result;
     }, transactionOptions);
 
-    await primaryReady.promise;
+    const primaryConnectionId = await primaryReady.promise;
 
     const secondaryPromise = secondaryClient.$transaction(async (tx) => {
-        secondaryStarted.resolve();
+        secondaryConnected.resolve(await obtenerConnectionId(tx));
         return secondaryOperation(tx);
     }, transactionOptions);
-    await secondaryStarted.promise;
+    const secondaryConnectionId = await secondaryConnected.promise;
 
-    const estadoSecundariaMientrasPrimariaRetiene = await estadoTras(secondaryPromise);
+    let lockWait: LockWaitEvidence;
+    try {
+        lockWait = await esperarLockWaitBodega(primaryClient, {
+            requestingConnectionId: secondaryConnectionId,
+            blockingConnectionId: primaryConnectionId
+        });
+    } catch (error) {
+        releasePrimary.resolve();
+        await Promise.allSettled([primaryPromise, secondaryPromise]);
+        throw error;
+    }
+
     releasePrimary.resolve();
     const [primaria, secundaria] = await Promise.allSettled([primaryPromise, secondaryPromise]);
 
-    return { estadoSecundariaMientrasPrimariaRetiene, primaria, secundaria };
+    return { lockWait, primaria, secundaria };
+}
+
+async function competirDesdeBarrera<TFirst, TSecond>(
+    firstClient: PrismaClient,
+    firstOperation: (tx: Prisma.TransactionClient) => Promise<TFirst>,
+    secondClient: PrismaClient,
+    secondOperation: (tx: Prisma.TransactionClient) => Promise<TSecond>
+): Promise<ResultadoCompetencia<TFirst, TSecond>> {
+    const firstConnected = deferred<string>();
+    const secondConnected = deferred<string>();
+    const startTogether = deferred<void>();
+    const releaseAfterEvidence = deferred<void>();
+
+    const firstPromise = firstClient.$transaction(async (tx) => {
+        firstConnected.resolve(await obtenerConnectionId(tx));
+        await startTogether.promise;
+        const result = await firstOperation(tx);
+        await releaseAfterEvidence.promise;
+        return result;
+    }, transactionOptions);
+    const secondPromise = secondClient.$transaction(async (tx) => {
+        secondConnected.resolve(await obtenerConnectionId(tx));
+        await startTogether.promise;
+        const result = await secondOperation(tx);
+        await releaseAfterEvidence.promise;
+        return result;
+    }, transactionOptions);
+    const [firstConnectionId, secondConnectionId] = await Promise.all([
+        firstConnected.promise,
+        secondConnected.promise
+    ]);
+
+    startTogether.resolve();
+
+    let lockWait: LockWaitEvidence;
+    try {
+        lockWait = await esperarLockWaitBodega(firstClient, {
+            connectionIds: [firstConnectionId, secondConnectionId]
+        });
+    } catch (error) {
+        releaseAfterEvidence.resolve();
+        await Promise.allSettled([firstPromise, secondPromise]);
+        throw error;
+    }
+
+    releaseAfterEvidence.resolve();
+    const [primaria, secundaria] = await Promise.allSettled([firstPromise, secondPromise]);
+
+    return { lockWait, primaria, secundaria };
+}
+
+function expectLockWaitBodega(lockWait: LockWaitEvidence | null): void {
+    expect(lockWait).toMatchObject({
+        requestingConnectionId: expect.any(String),
+        blockingConnectionId: expect.any(String),
+        objectSchema: "inventario_integration",
+        objectName: "Bodega",
+        lockType: "RECORD",
+        lockStatus: "WAITING"
+    });
+    if (lockWait) {
+        expect(lockWait.requestingConnectionId).not.toBe(lockWait.blockingConnectionId);
+        expect(lockWait.lockMode).toContain("X");
+    }
 }
 
 function expectRejectedWith(result: PromiseSettledResult<unknown>, message: string): void {
@@ -352,7 +509,7 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
             })
         );
 
-        expect(resultado.estadoSecundariaMientrasPrimariaRetiene).toBe("pending");
+        expectLockWaitBodega(resultado.lockWait);
         expect(resultado.primaria.status).toBe("fulfilled");
         expectRejectedWith(resultado.secundaria, "El producto no corresponde a una bodega de aseo.");
         const [bodega, stock] = await Promise.all([
@@ -376,7 +533,7 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
             (tx) => entradaManual(tx, escenario)
         );
 
-        expect(resultado.estadoSecundariaMientrasPrimariaRetiene).toBe("pending");
+        expectLockWaitBodega(resultado.lockWait);
         expect(resultado.primaria.status).toBe("fulfilled");
         expectRejectedWith(resultado.secundaria, "El producto no corresponde a una bodega de aseo.");
         expect(await movimientoDb.bodega.findUniqueOrThrow({ where: { id: escenario.bodegaUnoId } })).toMatchObject({ tipo: "ASEO" });
@@ -399,7 +556,7 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
             })
         );
 
-        expect(resultado.estadoSecundariaMientrasPrimariaRetiene).toBe("pending");
+        expectLockWaitBodega(resultado.lockWait);
         expect(resultado.primaria.status).toBe("fulfilled");
         expectRejectedWith(resultado.secundaria, "El producto no corresponde a una bodega de aseo.");
         const destino = await movimientoDb.stock.findFirstOrThrow({ where: { bodegaId: escenario.bodegaDosId } });
@@ -422,7 +579,7 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
             (tx) => traspaso(tx, escenario, escenario.bodegaUnoId, escenario.bodegaDosId)
         );
 
-        expect(resultado.estadoSecundariaMientrasPrimariaRetiene).toBe("pending");
+        expectLockWaitBodega(resultado.lockWait);
         expect(resultado.primaria.status).toBe("fulfilled");
         expectRejectedWith(resultado.secundaria, "El producto no corresponde a una bodega de aseo.");
         const origen = await movimientoDb.stock.findFirstOrThrow({ where: { bodegaId: escenario.bodegaUnoId } });
@@ -459,7 +616,7 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
             })
         );
 
-        expect(resultado.estadoSecundariaMientrasPrimariaRetiene).toBe("pending");
+        expectLockWaitBodega(resultado.lockWait);
         expect(resultado.primaria.status).toBe("fulfilled");
         expectRejectedWith(resultado.secundaria, "El producto no corresponde a una bodega de aseo.");
         expect(await movimientoDb.ordenSalida.findUniqueOrThrow({ where: { id: prestamo.ordenId } })).toMatchObject({ estadoPrestamo: "RECEPCIONADO" });
@@ -494,7 +651,7 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
             (tx) => recibirPrestamo(tx, escenario, prestamo.ordenId, destino.id, "REC0002")
         );
 
-        expect(resultado.estadoSecundariaMientrasPrimariaRetiene).toBe("pending");
+        expectLockWaitBodega(resultado.lockWait);
         expect(resultado.primaria.status).toBe("fulfilled");
         expectRejectedWith(resultado.secundaria, "El producto no corresponde a una bodega de aseo.");
         expect(await movimientoDb.ordenSalida.findUniqueOrThrow({ where: { id: prestamo.ordenId } })).toMatchObject({ estadoPrestamo: "EN_TRANSITO" });
@@ -536,21 +693,15 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
         await crearStock(escenario, escenario.bodegaUnoId, 10, "LOTE-DOBLE");
         await crearStock(escenario, escenario.bodegaDosId, 10, "LOTE-DOBLE");
 
-        const resultados = await Promise.race([
-            Promise.allSettled([
-                movimientoDb.$transaction(
-                    (tx) => traspaso(tx, escenario, escenario.bodegaUnoId, escenario.bodegaDosId, "LOTE-DOBLE"),
-                    transactionOptions
-                ),
-                reclasificacionDb.$transaction(
-                    (tx) => traspaso(tx, escenario, escenario.bodegaDosId, escenario.bodegaUnoId, "LOTE-DOBLE"),
-                    transactionOptions
-                )
-            ]),
-            new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Los traspasos no terminaron: posible ciclo de locks.")), 10_000))
-        ]);
+        const resultado = await competirDesdeBarrera(
+            movimientoDb,
+            (tx) => traspaso(tx, escenario, escenario.bodegaUnoId, escenario.bodegaDosId, "LOTE-DOBLE"),
+            reclasificacionDb,
+            (tx) => traspaso(tx, escenario, escenario.bodegaDosId, escenario.bodegaUnoId, "LOTE-DOBLE")
+        );
 
-        expect(resultados.map((resultado) => resultado.status)).toEqual(["fulfilled", "fulfilled"]);
+        expectLockWaitBodega(resultado.lockWait);
+        expect([resultado.primaria.status, resultado.secundaria.status]).toEqual(["fulfilled", "fulfilled"]);
         const stocks = await movimientoDb.stock.findMany({
             where: { lote: "LOTE-DOBLE" },
             orderBy: { bodegaId: "asc" },

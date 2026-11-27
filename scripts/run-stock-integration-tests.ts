@@ -1,14 +1,12 @@
 import { spawn } from "node:child_process";
 
-const databaseUrl = process.env.DATABASE_URL_INTEGRATION
-    ?? "mysql://inventario_integration:inventario_integration@127.0.0.1:3309/inventario_integration";
-const integrationEnv = {
-    ...process.env,
-    DATABASE_URL: databaseUrl,
-    STOCK_INTEGRATION_TESTS: "1"
-};
+// scripts
+import {
+    DATABASE_URL_INTEGRACION_POR_DEFECTO,
+    validarDatabaseUrlIntegracion
+} from "./stock-integration-database-url";
 
-function run(command: string, args: readonly string[]): Promise<void> {
+function run(command: string, args: readonly string[], env: NodeJS.ProcessEnv): Promise<void> {
     return new Promise((resolve, reject) => {
         const executable = process.platform === "win32"
             ? (process.env.ComSpec ?? "cmd.exe")
@@ -17,7 +15,7 @@ function run(command: string, args: readonly string[]): Promise<void> {
             ? ["/d", "/s", "/c", [command, ...args].join(" ")]
             : [...args];
         const child = spawn(executable, executableArgs, {
-            env: integrationEnv,
+            env,
             shell: false,
             stdio: "inherit"
         });
@@ -39,17 +37,25 @@ function run(command: string, args: readonly string[]): Promise<void> {
 }
 
 async function main(): Promise<void> {
+    const databaseUrl = validarDatabaseUrlIntegracion(
+        process.env.DATABASE_URL_INTEGRATION ?? DATABASE_URL_INTEGRACION_POR_DEFECTO
+    );
+    const integrationEnv = {
+        ...process.env,
+        DATABASE_URL: databaseUrl,
+        STOCK_INTEGRATION_TESTS: "1"
+    };
     let primaryError: unknown;
 
     try {
-        await run("npm", ["run", "services:integration:up"]);
-        await run("npx", ["prisma", "migrate", "deploy"]);
-        await run("npx", ["vitest", "run", "--config", "vitest.integration.config.ts"]);
+        await run("npm", ["run", "services:integration:up"], integrationEnv);
+        await run("npx", ["prisma", "migrate", "deploy"], integrationEnv);
+        await run("npx", ["vitest", "run", "--config", "vitest.integration.config.ts"], integrationEnv);
     } catch (error) {
         primaryError = error;
     } finally {
         try {
-            await run("npm", ["run", "services:integration:down"]);
+            await run("npm", ["run", "services:integration:down"], integrationEnv);
         } catch (cleanupError) {
             if (primaryError === undefined) {
                 primaryError = cleanupError;
