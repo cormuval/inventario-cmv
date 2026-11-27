@@ -477,6 +477,35 @@ describe("Mantenedores CRUD - Server Actions", () => {
             expect(tx.bodega.update).toHaveBeenCalledTimes(1);
         });
 
+        it("editarBodega: rechaza un tipo obsoleto después de una reclasificación concurrente con stock ASEO", async () => {
+            vi.mocked(prisma.bodega.findUnique).mockResolvedValue({
+                id: "b-1",
+                nombre: "Bodega Farmacia",
+                centroId: "c-1",
+                tipo: "CLINICA",
+                estado: true
+            } as never);
+            vi.mocked(bloquearBodegasPorId).mockResolvedValue(new Map([
+                ["b-1", { tipo: "ASEO", estado: true }]
+            ]));
+            vi.mocked(prisma.stock.findMany).mockResolvedValue([
+                { producto: { linea: "ASEO" } }
+            ] as never);
+
+            const fd = new FormData();
+            fd.set("id", "b-1");
+            fd.set("nombre", "Bodega Farmacia");
+            fd.set("centroId", "c-1");
+            fd.set("tipo", "CLINICA");
+            fd.set("estado", "true");
+
+            const res = await editarBodega(initialActionState, fd);
+
+            expect(res).toEqual({ ok: false, message: "Los productos de aseo solo pueden ingresarse en bodegas de aseo." });
+            expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+            expect(prisma.bodega.update).not.toHaveBeenCalled();
+        });
+
         it("crearBodega: rechaza un tipo de bodega desconocido", async () => {
             const fd = new FormData();
             fd.set("nombre", "Bodega Inválida");

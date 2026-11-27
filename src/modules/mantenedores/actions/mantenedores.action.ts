@@ -304,9 +304,15 @@ export async function editarBodega(prevState: ActionState, formData: FormData): 
             estado: parsed.estado
         };
 
-        if (previo.tipo !== parsed.tipo) {
-            await prisma.$transaction(async (tx) => {
-                await bloquearBodegasPorId(tx, [parsed.id]);
+        await prisma.$transaction(async (tx) => {
+            const bodegasBloqueadas = await bloquearBodegasPorId(tx, [parsed.id]);
+            const bodegaBloqueada = bodegasBloqueadas.get(parsed.id);
+
+            if (!bodegaBloqueada) {
+                throw new Error("La bodega no existe.");
+            }
+
+            if (bodegaBloqueada.tipo !== parsed.tipo) {
                 const stockPositivo = await tx.stock.findMany({
                     where: { bodegaId: parsed.id, cantidadDisponible: { gt: 0 } },
                     include: { producto: { select: { linea: true } } }
@@ -315,18 +321,13 @@ export async function editarBodega(prevState: ActionState, formData: FormData): 
                 if (!sonProductosCompatiblesConBodega(parsed.tipo, stockPositivo.map((stock) => stock.producto))) {
                     throw new Error(obtenerMensajeIncompatibilidad(parsed.tipo));
                 }
+            }
 
-                await tx.bodega.update({
-                    where: { id: parsed.id },
-                    data: datosBodega
-                });
-            });
-        } else {
-            await prisma.bodega.update({
+            await tx.bodega.update({
                 where: { id: parsed.id },
                 data: datosBodega
             });
-        }
+        });
 
         await AuditLogger.log({
             usuarioId: user.id,

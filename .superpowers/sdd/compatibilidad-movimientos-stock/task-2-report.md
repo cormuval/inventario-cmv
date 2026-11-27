@@ -2,13 +2,13 @@
 
 ## Resultado
 
-`editarBodega` ahora coordina toda reclasificación de tipo dentro de una transacción: bloquea la fila de bodega mediante `bloquearBodegasPorId`, relee el stock positivo con su `producto.linea`, valida ese stock contra el tipo solicitado y solo actualiza si es compatible. Las ediciones que no cambian el tipo conservan su actualización existente fuera de esta transacción.
+`editarBodega` ahora coordina toda actualización que escriba el tipo dentro de una transacción: bloquea la fila de bodega mediante `bloquearBodegasPorId`, compara el tipo solicitado con el tipo bloqueado, relee el stock positivo con su `producto.linea` solo si existe una reclasificación efectiva, y actualiza si es compatible.
 
 ## Archivos modificados
 
 - `src/modules/mantenedores/actions/mantenedores.action.ts`
   - Importa el helper transaccional y las utilidades de compatibilidad existentes.
-  - Para un cambio de tipo, ejecuta en este orden dentro de `prisma.$transaction`: bloqueo, `stock.findMany` con `cantidadDisponible > 0` e `include` de `producto.linea`, validación y `tx.bodega.update`.
+  - Ejecuta dentro de `prisma.$transaction`: bloqueo, comparación con el tipo actual bloqueado, y para una reclasificación efectiva `stock.findMany` con `cantidadDisponible > 0` e `include` de `producto.linea`, validación y `tx.bodega.update`.
   - Conserva autenticación, Zod, auditoría, mensajes existentes y la regla de desactivación R-03.
 - `src/__tests__/mantenedores-crud.action.test.ts`
   - Agrega cobertura para ambos rechazos incompatibles, bodega sin stock positivo, stock compatible y orden/callback transaccional.
@@ -43,3 +43,29 @@ El mismo comando terminó con `20 passed` después de la implementación mínima
 - El helper compartido rechaza bodegas inactivas durante una reclasificación, comportamiento propio del protocolo solicitado; no se alteró.
 - La suite conserva dos avisos preexistentes/no bloqueantes: deprecación CJS de Vite y `jsdom` sin navegación implementada en `descargar-base64.test.ts`.
 - `tsconfig.tsbuildinfo` ya estaba modificado en el espacio compartido y se dejó fuera del cambio y del commit.
+
+## Fix round 1 — Tipo obsoleto tras esperar el bloqueo
+
+### Causa
+
+La versión inicial decidía abrir la transacción a partir de `previo.tipo`, leído antes de tomar el bloqueo. Una edición que originalmente no cambiaba el tipo podía esperar mientras otra reclasificaba la bodega e ingresaba stock compatible con el nuevo tipo, y luego escribir el tipo obsoleto directamente.
+
+### Archivos
+
+- `src/modules/mantenedores/actions/mantenedores.action.ts`
+  - Todas las actualizaciones de bodega pasan por la misma transacción y bloqueo.
+  - La decisión de releer y validar stock compara el tipo solicitado con el tipo devuelto por `bloquearBodegasPorId` dentro de la transacción.
+- `src/__tests__/mantenedores-crud.action.test.ts`
+  - Añade el intercalado: lectura inicial `CLINICA`, fila bloqueada ya `ASEO`, stock `ASEO` y formulario obsoleto `CLINICA`.
+
+### TDD
+
+- RED: `npm test -- src/__tests__/mantenedores-crud.action.test.ts` falló 1 de 21. La acción devolvió `Bodega actualizada exitosamente.` donde se esperaba el rechazo de compatibilidad.
+- GREEN: el mismo comando terminó con `21 passed` después de coordinar la escritura bajo el bloqueo y decidir con el tipo bloqueado.
+- Tipos: `npx tsc --noEmit` terminó con código 0.
+
+### Auto-revisión
+
+- Ninguna rama vuelve a ejecutar `bodega.update` fuera de la transacción, por lo que un formulario con tipo obsoleto no puede sobrescribir un cambio concurrido sin la validación de stock.
+- La regla R-03, autenticación, Zod y auditoría permanecen en su flujo existente; no se modificaron movimientos ni UI.
+- No se repitió la suite global en este round: el solicitante indicó que la focalizada y TypeScript cubrían la corrección.
