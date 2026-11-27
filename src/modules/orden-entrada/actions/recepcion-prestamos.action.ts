@@ -8,7 +8,6 @@ import { ROL_ADMINISTRADOR } from "@/config/auth";
 
 // lib
 import { requireSessionUser, puedeOperarEntrada } from "@/shared/lib/auth";
-import { bloquearYValidarAcreditaciones } from "@/shared/lib/compatibilidad-stock-transaccional";
 import { validarCentroBodegaEnAlcance } from "@/shared/lib/inventario-alcance";
 import { AuditLogger } from "@/shared/lib/logger";
 import { prisma } from "@/shared/lib/prisma";
@@ -21,8 +20,8 @@ import {
 } from "@/modules/orden-entrada/schemas/recepcion-prestamos.schema";
 
 // utils
+import { confirmarRecepcionPrestamoTransaccional } from "@/modules/orden-entrada/utils/recepcion-prestamo-transaccional";
 import { normalizarCodigoRecepcion } from "@/modules/orden-salida/utils/codigo-recepcion";
-import { fechaHoyChile } from "@/shared/utils/filtros-registros";
 import { obtenerMensajeIncompatibilidad, sonProductosCompatiblesConBodega } from "@/shared/utils/compatibilidad-bodega-producto";
 
 export interface DetallePrestamoResumen {
@@ -207,86 +206,17 @@ export async function confirmarRecepcionPrestamoAction(
             };
         }
 
-        await prisma.$transaction(async (tx) => {
-            const productosBloqueados = await bloquearYValidarAcreditaciones(tx, [{
-                bodegaId: parsed.bodegaDestinoId,
-                productoIds: orden.detalles.map((detalle) => detalle.productoId)
-            }], {
-                validarBodegasBloqueadas: (bodegasBloqueadas) => {
-                    const bodegaBloqueada = bodegasBloqueadas.get(parsed.bodegaDestinoId);
-
-                    if (!bodegaBloqueada || bodegaBloqueada.centroId !== orden.centroDestinoId) {
-                        throw new Error("La bodega seleccionada no existe o no pertenece al centro de salud receptor.");
-                    }
-                }
-            });
-
-            // 1. Actualización condicional atómica para prevenir race conditions / doble recepción
-            const { count } = await tx.ordenSalida.updateMany({
-                where: {
-                    id: orden.id,
-                    estadoPrestamo: "EN_TRANSITO"
-                },
-                data: {
-                    estadoPrestamo: "RECEPCIONADO",
-                    fechaRecepcion: new Date(),
-                    usuarioReceptorId: user.id,
-                    bodegaDestinoId: parsed.bodegaDestinoId,
-                    observacionRecepcion: parsed.observacionRecepcion?.trim() || null
-                }
-            });
-
-            if (count !== 1) {
-                throw new Error("PRESTAMO_YA_PROCESADO");
-            }
-
-            // 2. Incrementar stock en la bodega de destino respetando lotes y caducidades
-            for (const detalle of orden.detalles) {
-                await tx.stock.upsert({
-                    where: {
-                        stock_lote_unico: {
-                            productoId: detalle.productoId,
-                            bodegaId: parsed.bodegaDestinoId,
-                            lote: detalle.lote,
-                            fechaCaducidad: detalle.fechaCaducidad
-                        }
-                    },
-                    update: {
-                        cantidadDisponible: { increment: detalle.cantidad },
-                        fechaUltimaActualizacion: new Date()
-                    },
-                    create: {
-                        productoId: detalle.productoId,
-                        bodegaId: parsed.bodegaDestinoId,
-                        cantidadDisponible: detalle.cantidad,
-                        lote: detalle.lote,
-                        fechaCaducidad: detalle.fechaCaducidad
-                    }
-                });
-            }
-
-            // 3. Registrar OrdenEntrada automática vinculada
-            await tx.ordenEntrada.create({
-                data: {
-                    // `Fecha` es @db.Date: se guarda el día de Chile, no el de UTC (después de las 21:00 ya es mañana en UTC)
-                    fecha: new Date(`${fechaHoyChile()}T00:00:00.000Z`),
-                    usuarioId: user.id,
-                    bodegaId: parsed.bodegaDestinoId,
-                    centroId: orden.centroDestinoId as string,
-                    origen: `Traspaso desde ${orden.centro?.nombre ?? "Centro Origen"} (${orden.bodega?.nombre ?? "Bodega Origen"})`,
-                    codigoRecepcion: codigoNormalizado,
-                    detalles: {
-                        create: orden.detalles.map((d) => ({
-                            productoId: d.productoId,
-                            categoria: productosBloqueados.get(d.productoId)?.linea ?? "Clínico",
-                            fechaCaducidad: d.fechaCaducidad,
-                            cantidad: d.cantidad,
-                            lote: d.lote
-                        }))
-                    }
-                }
-            });
-        });
+        await prisma.$transaction((tx) => confirmarRecepcionPrestamoTransaccional(tx, {
+            ordenSalidaId: orden.id,
+            centroDestinoId: orden.centroDestinoId as string,
+            centroOrigenNombre: orden.centro?.nombre ?? "Centro Origen",
+            bodegaOrigenNombre: orden.bodega?.nombre ?? "Bodega Origen",
+            bodegaDestinoId: parsed.bodegaDestinoId,
+            usuarioReceptorId: user.id,
+            codigoRecepcion: codigoNormalizado,
+            observacionRecepcion: parsed.observacionRecepcion?.trim() || null,
+            detalles: orden.detalles
+        }));
 
         // 4. Auditoría con centroId y bodegaId de destino
         await AuditLogger.log({

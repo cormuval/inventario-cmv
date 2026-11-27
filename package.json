@@ -18,7 +18,10 @@
         "migracion:appsheet": "tsx prisma/scripts/migracion-appsheet/migrar.ts",
         "db:studio": "prisma studio",
         "services:up": "docker compose up -d",
-        "services:down": "docker compose down"
+        "services:down": "docker compose down",
+        "services:integration:up": "docker compose -p inventario-stock-integration -f docker-compose.integration.yml up -d --wait --wait-timeout 120",
+        "services:integration:down": "docker compose -p inventario-stock-integration -f docker-compose.integration.yml down -v --remove-orphans",
+        "test:integration:stock": "tsx scripts/run-stock-integration-tests.ts"
     },
     "dependencies": {
         "@hookform/resolvers": "^3.10.0",

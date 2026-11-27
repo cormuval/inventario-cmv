@@ -9,13 +9,8 @@ import { ROL_ADMINISTRADOR } from "@/config/auth";
 
 // lib
 import { puedeAdministrar, requireSessionUser } from "@/shared/lib/auth";
-import { bloquearBodegasPorId } from "@/shared/lib/compatibilidad-stock-transaccional";
 import { AuditLogger } from "@/shared/lib/logger";
 import { prisma } from "@/shared/lib/prisma";
-import {
-    obtenerMensajeIncompatibilidad,
-    sonProductosCompatiblesConBodega
-} from "@/shared/utils/compatibilidad-bodega-producto";
 
 // schemas
 import {
@@ -31,6 +26,9 @@ import {
 
 // types
 import type { ActionState } from "@/shared/types/action-state";
+
+// utils
+import { actualizarBodegaTransaccional } from "@/modules/mantenedores/utils/bodega-transaccional";
 
 export async function listarMantenedores() {
     const user = await requireSessionUser();
@@ -304,30 +302,10 @@ export async function editarBodega(prevState: ActionState, formData: FormData): 
             estado: parsed.estado
         };
 
-        await prisma.$transaction(async (tx) => {
-            const bodegasBloqueadas = await bloquearBodegasPorId(tx, [parsed.id], { permitirInactivas: true });
-            const bodegaBloqueada = bodegasBloqueadas.get(parsed.id);
-
-            if (!bodegaBloqueada) {
-                throw new Error("La bodega no existe.");
-            }
-
-            if (bodegaBloqueada.tipo !== parsed.tipo) {
-                const stockPositivo = await tx.stock.findMany({
-                    where: { bodegaId: parsed.id, cantidadDisponible: { gt: 0 } },
-                    include: { producto: { select: { linea: true } } }
-                });
-
-                if (!sonProductosCompatiblesConBodega(parsed.tipo, stockPositivo.map((stock) => stock.producto))) {
-                    throw new Error(obtenerMensajeIncompatibilidad(parsed.tipo));
-                }
-            }
-
-            await tx.bodega.update({
-                where: { id: parsed.id },
-                data: datosBodega
-            });
-        });
+        await prisma.$transaction((tx) => actualizarBodegaTransaccional(tx, {
+            id: parsed.id,
+            ...datosBodega
+        }));
 
         await AuditLogger.log({
             usuarioId: user.id,

@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import type { PrismaClient, TipoBodega } from "@prisma/client";
+import type { TipoBodega } from "@prisma/client";
 
 // lib
 import { requireSessionUser, puedeOperarEntrada } from "@/shared/lib/auth";
@@ -13,14 +13,16 @@ import { bloquearYValidarAcreditaciones } from "@/shared/lib/compatibilidad-stoc
 // schemas
 import { crearOrdenEntradaSchema, ordenEntradaDetalleFormSchema } from "@/modules/orden-entrada/schemas/orden-entrada.schema";
 
+// utils
+import {
+    aplicarEntradaStock,
+    crearOrdenEntradaTransaccional,
+    revertirEntradaStock
+} from "@/modules/orden-entrada/utils/orden-entrada-transaccional";
+import { esProductoCompatibleConBodega, obtenerMensajeIncompatibilidad } from "@/shared/utils/compatibilidad-bodega-producto";
+
 // types
 import type { ActionState } from "@/shared/types/action-state";
-
-// utils
-import { esProductoCompatibleConBodega, obtenerMensajeIncompatibilidad } from "@/shared/utils/compatibilidad-bodega-producto";
-import { calcularStockMinimo } from "@/modules/stock/utils/movimientos";
-
-type Tx = Omit<PrismaClient, "$connect" | "$disconnect" | "$on" | "$transaction" | "$use" | "$extends">;
 
 interface DetalleEntradaForm {
     productoId: number;
@@ -58,46 +60,16 @@ export async function crearOrdenEntrada(prevState: ActionState, formData: FormDa
             return { ok: false, message: errorCompatibilidad };
         }
 
-        const orden = await prisma.$transaction(async (tx) => {
-            const categoriasBloqueadas = await bloquearYValidarAcreditaciones(tx, [{
-                bodegaId: parsed.bodegaId,
-                productoIds: parsed.detalles.map((detalle) => detalle.productoId)
-            }]);
-            const nuevaOrden = await tx.ordenEntrada.create({
-                data: {
-                    fecha: parsed.fecha,
-                    usuarioId: user.id,
-                    origen: parsed.origen,
-                    guiaDespacho: parsed.guiaDespacho,
-                    centroId: parsed.centroId,
-                    bodegaId: parsed.bodegaId,
-                    codigoRecepcion: parsed.codigoRecepcion
-                }
-            });
-
-            for (const detalle of parsed.detalles) {
-                const productoBloqueado = categoriasBloqueadas.get(detalle.productoId);
-                if (!productoBloqueado) {
-                    throw new Error("Uno de los productos seleccionados no existe o esta inactivo.");
-                }
-                await tx.ordenEntradaDetalle.create({
-                    data: {
-                        ...detalle,
-                        categoria: productoBloqueado.linea,
-                        ordenEntradaId: nuevaOrden.id
-                    }
-                });
-                await aplicarEntradaStock(tx, {
-                    productoId: detalle.productoId,
-                    bodegaId: parsed.bodegaId,
-                    cantidad: detalle.cantidad,
-                    lote: detalle.lote,
-                    fechaCaducidad: detalle.fechaCaducidad
-                });
-            }
-
-            return nuevaOrden;
-        });
+        const orden = await prisma.$transaction((tx) => crearOrdenEntradaTransaccional(tx, {
+            fecha: parsed.fecha,
+            usuarioId: user.id,
+            origen: parsed.origen,
+            guiaDespacho: parsed.guiaDespacho ?? null,
+            centroId: parsed.centroId,
+            bodegaId: parsed.bodegaId,
+            codigoRecepcion: parsed.codigoRecepcion ?? null,
+            detalles: parsed.detalles
+        }));
 
         await AuditLogger.log({
             usuarioId: user.id,
@@ -263,7 +235,6 @@ async function obtenerCategoriasProductos(productoIds: number[]): Promise<Map<nu
 
     return new Map(productos.map((producto) => [producto.id, producto.linea]));
 }
-
 async function obtenerBodegaActiva(bodegaId: string): Promise<{ tipo: TipoBodega } | null> {
     const bodega = await prisma.bodega.findUnique({
         where: { id: bodegaId },
@@ -296,75 +267,4 @@ function validarProductosParaBodega(
     }
 
     return null;
-}
-
-async function aplicarEntradaStock(
-    tx: Tx,
-    input: { productoId: number; bodegaId: string; cantidad: number; lote: string; fechaCaducidad: Date }
-): Promise<void> {
-    const stockExistente = await tx.stock.findUnique({
-        where: {
-            stock_lote_unico: {
-                productoId: input.productoId,
-                bodegaId: input.bodegaId,
-                lote: input.lote,
-                fechaCaducidad: input.fechaCaducidad
-            }
-        },
-        select: { cantidadDisponible: true }
-    });
-    const nuevaCantidad = (stockExistente?.cantidadDisponible ?? 0) + input.cantidad;
-
-    await tx.stock.upsert({
-        where: {
-            stock_lote_unico: {
-                productoId: input.productoId,
-                bodegaId: input.bodegaId,
-                lote: input.lote,
-                fechaCaducidad: input.fechaCaducidad
-            }
-        },
-        update: {
-            cantidadDisponible: { increment: input.cantidad },
-            stockMinimo: calcularStockMinimo(nuevaCantidad),
-            fechaUltimaActualizacion: new Date()
-        },
-        create: {
-            productoId: input.productoId,
-            bodegaId: input.bodegaId,
-            cantidadDisponible: input.cantidad,
-            stockMinimo: calcularStockMinimo(input.cantidad),
-            lote: input.lote,
-            fechaCaducidad: input.fechaCaducidad,
-            fechaUltimaActualizacion: new Date()
-        }
-    });
-}
-
-async function revertirEntradaStock(
-    tx: Tx,
-    input: { productoId: number; bodegaId: string; cantidad: number; lote: string; fechaCaducidad: Date }
-): Promise<void> {
-    const stock = await tx.stock.findUnique({
-        where: {
-            stock_lote_unico: {
-                productoId: input.productoId,
-                bodegaId: input.bodegaId,
-                lote: input.lote,
-                fechaCaducidad: input.fechaCaducidad
-            }
-        }
-    });
-
-    if (!stock || stock.cantidadDisponible < input.cantidad) {
-        throw new Error("No se puede revertir la entrada porque el stock ya fue consumido.");
-    }
-
-    await tx.stock.update({
-        where: { id: stock.id },
-        data: {
-            cantidadDisponible: { decrement: input.cantidad },
-            fechaUltimaActualizacion: new Date()
-        }
-    });
 }
