@@ -286,13 +286,13 @@ export function OrdenSalidaForm({
                         value={bodegaDestinoId}
                         onChange={(event) => setBodegaDestinoId(event.currentTarget.value)}
                     >
-                        {bodegasDestinoDisponibles.length === 0 && (
-                            <option value="">
-                                {hayLineasSeleccionadas
+                        <option value="">
+                            {bodegasDestinoDisponibles.length === 0
+                                ? hayLineasSeleccionadas
                                     ? "No hay destinos compatibles con los productos seleccionados"
-                                    : "Seleccione productos primero"}
-                            </option>
-                        )}
+                                    : "Seleccione productos primero"
+                                : "Seleccione la bodega destino"}
+                        </option>
                         {bodegasDestinoDisponibles.map((bodega) => (
                             <option key={bodega.id} value={bodega.id}>
                                 {bodega.nombre}

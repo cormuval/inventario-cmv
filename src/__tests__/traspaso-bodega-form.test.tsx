@@ -189,6 +189,9 @@ describe("OrdenSalidaForm - selección de bodegas destino para operadores R07", 
 
         fireEvent.click(screen.getAllByRole("button", { name: /quitar/i })[1]);
         await waitFor(() => expect(within(destino).getByRole("option", { name: "Bodega Aseo" })).toBeInTheDocument());
+        expect(destino).toHaveValue("");
+        expect(within(destino).getByRole("option", { name: "Seleccione la bodega destino" })).toBeInTheDocument();
+        expect((destino.form?.querySelector("input[name='destino']") as HTMLInputElement).value).toBe("");
         fireEvent.change(destino, { target: { value: "b4" } });
         fireEvent.change(screen.getByLabelText(/^Bodega$/i), { target: { value: "b2" } });
         await waitFor(() => expect(destino.value).toBe(""));
