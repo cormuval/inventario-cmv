@@ -6,10 +6,11 @@ import {
     sonProductosCompatiblesConBodega
 } from "@/shared/utils/compatibilidad-bodega-producto";
 
-type BodegaBloqueada = {
+export interface BodegaBloqueada {
+    centroId: string;
     tipo: TipoBodega;
     estado: boolean;
-};
+}
 
 type ProductoConLinea = {
     linea: string;
@@ -18,6 +19,10 @@ type ProductoConLinea = {
 interface Acreditacion {
     bodegaId: string;
     productoIds: readonly number[];
+}
+
+interface OpcionesValidacionAcreditaciones {
+    validarBodegasBloqueadas?: (bodegas: ReadonlyMap<string, BodegaBloqueada>) => void;
 }
 
 interface OpcionesBloqueoBodegas {
@@ -35,9 +40,14 @@ export async function bloquearBodegasPorId(
         return new Map();
     }
 
-    const bodegas = await tx.$queryRaw<Array<{ id: string; tipo: TipoBodega; estado: boolean | number }>>(
+    const bodegas = await tx.$queryRaw<Array<{
+        id: string;
+        centroId: string;
+        tipo: TipoBodega;
+        estado: boolean | number;
+    }>>(
         Prisma.sql`
-            SELECT \`ID_Bodega\` AS id, \`Tipo\` AS tipo, \`Estado\` AS estado
+            SELECT \`ID_Bodega\` AS id, \`ID_Centro\` AS centroId, \`Tipo\` AS tipo, \`Estado\` AS estado
             FROM \`Bodega\`
             WHERE \`ID_Bodega\` IN (${Prisma.join(idsOrdenados)})
             FOR UPDATE
@@ -46,7 +56,7 @@ export async function bloquearBodegasPorId(
     const bodegasPorId = new Map<string, BodegaBloqueada>(
         bodegas.map((bodega) => [
             bodega.id,
-            { tipo: bodega.tipo, estado: Boolean(bodega.estado) }
+            { centroId: bodega.centroId, tipo: bodega.tipo, estado: Boolean(bodega.estado) }
         ])
     );
 
@@ -63,12 +73,14 @@ export async function bloquearBodegasPorId(
 
 export async function bloquearYValidarAcreditaciones(
     tx: Prisma.TransactionClient,
-    acreditaciones: readonly Acreditacion[]
+    acreditaciones: readonly Acreditacion[],
+    opciones: OpcionesValidacionAcreditaciones = {}
 ): Promise<Map<number, ProductoConLinea>> {
     const bodegasPorId = await bloquearBodegasPorId(
         tx,
         acreditaciones.map((acreditacion) => acreditacion.bodegaId)
     );
+    opciones.validarBodegasBloqueadas?.(bodegasPorId);
     const productoIds = [...new Set(acreditaciones.flatMap((acreditacion) => acreditacion.productoIds))].sort(
         (primero, segundo) => primero - segundo
     );

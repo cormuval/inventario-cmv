@@ -35,22 +35,23 @@ function obtenerConsulta(queryRaw: ReturnType<typeof vi.fn>, indice: number): Co
 describe("compatibilidad de stock transaccional", () => {
     it("bloquea una sola vez las bodegas deduplicadas y ordenadas mediante parámetros", async () => {
         const { tx, queryRaw } = crearTransaccion([
-            { id: "bodega-a", tipo: "CLINICA", estado: true },
-            { id: "bodega-b", tipo: "ASEO", estado: true },
-            { id: "bodega-c", tipo: "CLINICA", estado: true }
+            { id: "bodega-a", centroId: "centro-a", tipo: "CLINICA", estado: true },
+            { id: "bodega-b", centroId: "centro-b", tipo: "ASEO", estado: true },
+            { id: "bodega-c", centroId: "centro-c", tipo: "CLINICA", estado: true }
         ]);
 
         const bodegas = await bloquearBodegasPorId(tx, ["bodega-c", "bodega-a", "bodega-b", "bodega-a"]);
 
         expect(bodegas).toEqual(new Map([
-            ["bodega-a", { tipo: "CLINICA", estado: true }],
-            ["bodega-b", { tipo: "ASEO", estado: true }],
-            ["bodega-c", { tipo: "CLINICA", estado: true }]
+            ["bodega-a", { centroId: "centro-a", tipo: "CLINICA", estado: true }],
+            ["bodega-b", { centroId: "centro-b", tipo: "ASEO", estado: true }],
+            ["bodega-c", { centroId: "centro-c", tipo: "CLINICA", estado: true }]
         ]));
         expect(queryRaw).toHaveBeenCalledTimes(1);
 
         const consulta = obtenerConsulta(queryRaw, 0);
         expect(consulta.strings.join("?").trim()).toMatch(/FOR UPDATE$/);
+        expect(consulta.strings.join("?")).toContain("ID_Centro");
         expect(consulta.strings.join("?")).not.toContain("bodega-a");
         expect(consulta.strings.join("?")).not.toContain("bodega-b");
         expect(consulta.strings.join("?")).not.toContain("bodega-c");

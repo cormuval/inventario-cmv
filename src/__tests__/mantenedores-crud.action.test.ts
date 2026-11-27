@@ -296,7 +296,7 @@ describe("Mantenedores CRUD - Server Actions", () => {
                 estado: true
             } as never);
             vi.mocked(bloquearBodegasPorId).mockResolvedValue(new Map([
-                ["b-1", { tipo: "CLINICA", estado: true }]
+                ["b-1", { centroId: "c-1", tipo: "CLINICA", estado: true }]
             ]));
             vi.mocked(prisma.stock.findMany).mockResolvedValue([] as never);
 
@@ -341,7 +341,7 @@ describe("Mantenedores CRUD - Server Actions", () => {
                 estado: true
             } as never);
             vi.mocked(bloquearBodegasPorId).mockResolvedValue(new Map([
-                ["b-1", { tipo: "CLINICA", estado: true }]
+                ["b-1", { centroId: "c-1", tipo: "CLINICA", estado: true }]
             ]));
             vi.mocked(prisma.stock.findMany).mockResolvedValue([
                 { producto: { linea: "CLINICO" } }
@@ -369,7 +369,7 @@ describe("Mantenedores CRUD - Server Actions", () => {
                 estado: true
             } as never);
             vi.mocked(bloquearBodegasPorId).mockResolvedValue(new Map([
-                ["b-1", { tipo: "ASEO", estado: true }]
+                ["b-1", { centroId: "c-1", tipo: "ASEO", estado: true }]
             ]));
             vi.mocked(prisma.stock.findMany).mockResolvedValue([
                 { producto: { linea: "ASEO" } }
@@ -397,7 +397,7 @@ describe("Mantenedores CRUD - Server Actions", () => {
                 estado: true
             } as never);
             vi.mocked(bloquearBodegasPorId).mockResolvedValue(new Map([
-                ["b-1", { tipo: "CLINICA", estado: true }]
+                ["b-1", { centroId: "c-1", tipo: "CLINICA", estado: true }]
             ]));
             vi.mocked(prisma.stock.findMany).mockResolvedValue([
                 { producto: { linea: "ASEO" } }
@@ -450,7 +450,7 @@ describe("Mantenedores CRUD - Server Actions", () => {
             vi.mocked(bloquearBodegasPorId).mockImplementation(async (txRecibida) => {
                 expect(txRecibida).toBe(tx);
                 operaciones.push("bloquear bodega");
-                return new Map([["b-1", { tipo: "CLINICA", estado: true }]]);
+                return new Map([["b-1", { centroId: "c-1", tipo: "CLINICA", estado: true }]]);
             });
 
             const fd = new FormData();
@@ -486,7 +486,7 @@ describe("Mantenedores CRUD - Server Actions", () => {
                 estado: true
             } as never);
             vi.mocked(bloquearBodegasPorId).mockResolvedValue(new Map([
-                ["b-1", { tipo: "ASEO", estado: true }]
+                ["b-1", { centroId: "c-1", tipo: "ASEO", estado: true }]
             ]));
             vi.mocked(prisma.stock.findMany).mockResolvedValue([
                 { producto: { linea: "ASEO" } }
@@ -520,7 +520,7 @@ describe("Mantenedores CRUD - Server Actions", () => {
                     throw new Error("La bodega está inactiva.");
                 }
 
-                return new Map([["b-1", { tipo: "CLINICA", estado: false }]]);
+                return new Map([["b-1", { centroId: "c-1", tipo: "CLINICA", estado: false }]]);
             });
 
             const fd = new FormData();
@@ -562,7 +562,7 @@ describe("Mantenedores CRUD - Server Actions", () => {
                     throw new Error("La bodega está inactiva.");
                 }
 
-                return new Map([["b-1", { tipo: "CLINICA", estado: false }]]);
+                return new Map([["b-1", { centroId: "c-1", tipo: "CLINICA", estado: false }]]);
             });
 
             const fd = new FormData();

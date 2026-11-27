@@ -211,7 +211,15 @@ export async function confirmarRecepcionPrestamoAction(
             const productosBloqueados = await bloquearYValidarAcreditaciones(tx, [{
                 bodegaId: parsed.bodegaDestinoId,
                 productoIds: orden.detalles.map((detalle) => detalle.productoId)
-            }]);
+            }], {
+                validarBodegasBloqueadas: (bodegasBloqueadas) => {
+                    const bodegaBloqueada = bodegasBloqueadas.get(parsed.bodegaDestinoId);
+
+                    if (!bodegaBloqueada || bodegaBloqueada.centroId !== orden.centroDestinoId) {
+                        throw new Error("La bodega seleccionada no existe o no pertenece al centro de salud receptor.");
+                    }
+                }
+            });
 
             // 1. Actualización condicional atómica para prevenir race conditions / doble recepción
             const { count } = await tx.ordenSalida.updateMany({

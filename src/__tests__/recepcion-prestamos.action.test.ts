@@ -254,7 +254,9 @@ describe("Recepción de Préstamos Intercentros (recepcion-prestamos.action)", (
             expect(bloquearYValidarAcreditaciones).toHaveBeenCalledWith(tx, [{
                 bodegaId: "bodega-pa-1",
                 productoIds: [10]
-            }]);
+            }], expect.objectContaining({
+                validarBodegasBloqueadas: expect.any(Function)
+            }));
             expect(updateMany).not.toHaveBeenCalled();
             expect(stockUpsert).not.toHaveBeenCalled();
         });
@@ -284,6 +286,38 @@ describe("Recepción de Préstamos Intercentros (recepcion-prestamos.action)", (
                 message: "Los productos de aseo solo pueden ingresarse en bodegas de aseo."
             });
             expect(mockUpdateMany).not.toHaveBeenCalled();
+            expect(stockUpsert).not.toHaveBeenCalled();
+            expect(ordenEntradaCreate).not.toHaveBeenCalled();
+        });
+
+        it("rechaza si la bodega cambia de centro entre la validación preliminar y el lock", async () => {
+            bodegaReceptoraActiva();
+            const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+            const stockUpsert = vi.fn().mockResolvedValue({});
+            const ordenEntradaCreate = vi.fn().mockResolvedValue({ id: "ent-1" });
+            const tx = {
+                ordenSalida: { updateMany },
+                stock: { upsert: stockUpsert },
+                ordenEntrada: { create: ordenEntradaCreate }
+            };
+            vi.mocked(prisma.$transaction).mockImplementation(async (callback) => callback(tx as never));
+            vi.mocked(bloquearYValidarAcreditaciones).mockImplementationOnce(async (_tx, _acreditaciones, opciones) => {
+                opciones?.validarBodegasBloqueadas?.(new Map([
+                    ["bodega-pa-1", { centroId: "centro-otro", tipo: "CLINICA", estado: true }]
+                ]));
+                return new Map([[10, { linea: "Farmaco" }]]);
+            });
+
+            const res = await confirmarRecepcionPrestamoAction({
+                codigo: "K94J2Q8",
+                bodegaDestinoId: "bodega-pa-1"
+            });
+
+            expect(res).toEqual({
+                ok: false,
+                message: "La bodega seleccionada no existe o no pertenece al centro de salud receptor."
+            });
+            expect(updateMany).not.toHaveBeenCalled();
             expect(stockUpsert).not.toHaveBeenCalled();
             expect(ordenEntradaCreate).not.toHaveBeenCalled();
         });
