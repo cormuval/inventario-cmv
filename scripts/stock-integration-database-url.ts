@@ -15,6 +15,7 @@ export function validarDatabaseUrlIntegracion(databaseUrl: string): string {
         && esHostLocal
         && parsed.port === "3309"
         && parsed.pathname === "/inventario_integration"
+        && parsed.search === ""
         && parsed.hash === "";
 
     if (!esDestinoDedicado) {
