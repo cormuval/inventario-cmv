@@ -39,7 +39,8 @@ vi.mock("@/shared/lib/inventario-alcance", () => ({
 
 vi.mock("@/shared/lib/logger", () => ({ AuditLogger: { log: vi.fn() } }));
 
-vi.mock("@/shared/lib/compatibilidad-stock-transaccional", () => ({
+vi.mock("@/shared/lib/compatibilidad-stock-transaccional", async (importOriginal) => ({
+    ...await importOriginal<typeof import("@/shared/lib/compatibilidad-stock-transaccional")>(),
     bloquearYValidarAcreditaciones: vi.fn()
 }));
 
@@ -174,6 +175,31 @@ describe("Emisión y Gestión de Traspaso / Préstamo Intercentros (orden-salida
             expect(res.ok).toBe(false);
             expect(res.message).toContain("solo pueden ingresarse en bodegas de aseo");
             expect(prisma.$transaction).not.toHaveBeenCalled();
+        });
+
+        it("rechaza si la bodega destino cambia de centro antes del lock", async () => {
+            const tx = {
+                ordenSalida: { create: vi.fn() },
+                ordenSalidaDetalle: { create: vi.fn() },
+                stock: { findUnique: vi.fn(), update: vi.fn() }
+            };
+            vi.mocked(prisma.$transaction).mockImplementation(async (callback) => callback(tx as never));
+            vi.mocked(bloquearYValidarAcreditaciones).mockImplementationOnce(async (_tx, _acreditaciones, opciones) => {
+                opciones?.validarBodegasBloqueadas?.(new Map([
+                    ["b1", { centroId: "centro-1", tipo: "CLINICA", estado: true }],
+                    ["b2", { centroId: "centro-ajeno", tipo: "CLINICA", estado: true }]
+                ]));
+                return new Map();
+            });
+
+            const res = await crearOrdenSalida(initialState, crearFormDataIntercentro());
+
+            expect(res).toMatchObject({
+                ok: false,
+                message: "La bodega seleccionada ya no pertenece al centro esperado."
+            });
+            expect(tx.ordenSalida.create).not.toHaveBeenCalled();
+            expect(tx.stock.update).not.toHaveBeenCalled();
         });
 
         it("rechaza íntegramente una emisión mixta con un detalle compatible y otro incompatible", async () => {
@@ -440,7 +466,11 @@ describe("Emisión y Gestión de Traspaso / Préstamo Intercentros (orden-salida
             expect(bloquearYValidarAcreditaciones).toHaveBeenCalledWith(tx, [{
                 bodegaId: "b1",
                 productoIds: [101]
-            }]);
+            }], expect.objectContaining({ validarBodegasBloqueadas: expect.any(Function) }));
+            const opcionesBloqueo = vi.mocked(bloquearYValidarAcreditaciones).mock.calls[0][2];
+            expect(() => opcionesBloqueo?.validarBodegasBloqueadas?.(new Map([
+                ["b1", { centroId: "centro-reasignado", tipo: "CLINICA", estado: true }]
+            ]))).toThrow("La bodega seleccionada ya no pertenece al centro esperado.");
             expect(tx.ordenSalida.updateMany).not.toHaveBeenCalled();
             expect(tx.stock.upsert).not.toHaveBeenCalled();
         });

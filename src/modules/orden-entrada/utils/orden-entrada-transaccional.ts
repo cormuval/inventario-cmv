@@ -1,7 +1,10 @@
 import type { Prisma } from "@prisma/client";
 
 // lib
-import { bloquearYValidarAcreditaciones } from "@/shared/lib/compatibilidad-stock-transaccional";
+import {
+    bloquearYValidarAcreditaciones,
+    validarCentrosBodegasBloqueadas
+} from "@/shared/lib/compatibilidad-stock-transaccional";
 
 // utils
 import { calcularStockMinimo } from "@/modules/stock/utils/movimientos";
@@ -31,7 +34,11 @@ export async function crearOrdenEntradaTransaccional(
     const productosBloqueados = await bloquearYValidarAcreditaciones(tx, [{
         bodegaId: input.bodegaId,
         productoIds: input.detalles.map((detalle) => detalle.productoId)
-    }]);
+    }], {
+        validarBodegasBloqueadas: (bodegas) => validarCentrosBodegasBloqueadas(bodegas, {
+            [input.bodegaId]: input.centroId
+        })
+    });
     const nuevaOrden = await tx.ordenEntrada.create({
         data: {
             fecha: input.fecha,

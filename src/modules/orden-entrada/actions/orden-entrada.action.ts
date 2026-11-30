@@ -8,7 +8,10 @@ import { requireSessionUser, puedeOperarEntrada } from "@/shared/lib/auth";
 import { obtenerAlcanceInventario, validarCentroBodegaEnAlcance } from "@/shared/lib/inventario-alcance";
 import { AuditLogger } from "@/shared/lib/logger";
 import { prisma } from "@/shared/lib/prisma";
-import { bloquearYValidarAcreditaciones } from "@/shared/lib/compatibilidad-stock-transaccional";
+import {
+    bloquearYValidarAcreditaciones,
+    validarCentrosBodegasBloqueadas
+} from "@/shared/lib/compatibilidad-stock-transaccional";
 
 // schemas
 import { crearOrdenEntradaSchema, ordenEntradaDetalleFormSchema } from "@/modules/orden-entrada/schemas/orden-entrada.schema";
@@ -126,7 +129,11 @@ export async function actualizarDetalleEntrada(detalleId: string, formData: Form
             const productosBloqueados = await bloquearYValidarAcreditaciones(tx, [{
                 bodegaId: previo.ordenEntrada.bodegaId,
                 productoIds: [parsed.productoId]
-            }]);
+            }], {
+                validarBodegasBloqueadas: (bodegas) => validarCentrosBodegasBloqueadas(bodegas, {
+                    [previo.ordenEntrada.bodegaId]: previo.ordenEntrada.centroId
+                })
+            });
             const productoBloqueado = productosBloqueados.get(parsed.productoId);
             if (!productoBloqueado) {
                 throw new Error("El producto seleccionado no existe o esta inactivo.");
@@ -181,6 +188,14 @@ export async function eliminarDetalleEntrada(detalleId: string): Promise<ActionS
         await validarCentroBodegaEnAlcance(detalle.ordenEntrada.centroId, detalle.ordenEntrada.bodegaId);
 
         await prisma.$transaction(async (tx) => {
+            await bloquearYValidarAcreditaciones(tx, [{
+                bodegaId: detalle.ordenEntrada.bodegaId,
+                productoIds: []
+            }], {
+                validarBodegasBloqueadas: (bodegas) => validarCentrosBodegasBloqueadas(bodegas, {
+                    [detalle.ordenEntrada.bodegaId]: detalle.ordenEntrada.centroId
+                })
+            });
             await revertirEntradaStock(tx, {
                 productoId: detalle.productoId,
                 bodegaId: detalle.ordenEntrada.bodegaId,

@@ -9,7 +9,10 @@ import { obtenerAlcanceInventario, validarCentroBodegaEnAlcance, validarLecturaC
 import { AuditLogger } from "@/shared/lib/logger";
 import type { ResultadoCorreo } from "@/shared/lib/correo";
 import { prisma } from "@/shared/lib/prisma";
-import { bloquearYValidarAcreditaciones } from "@/shared/lib/compatibilidad-stock-transaccional";
+import {
+    bloquearYValidarAcreditaciones,
+    validarCentrosBodegasBloqueadas
+} from "@/shared/lib/compatibilidad-stock-transaccional";
 
 // constants
 import { esUnidadMerma } from "@/modules/orden-salida/constants/destinos";
@@ -319,7 +322,12 @@ export async function actualizarDetalleSalida(detalleId: string, formData: FormD
             await bloquearYValidarAcreditaciones(tx, [
                 { bodegaId: previo.ordenSalida.bodegaId, productoIds: [previo.productoId] },
                 ...(esTraspaso && bodegaDestinoId ? [{ bodegaId: bodegaDestinoId, productoIds: [parsed.productoId] }] : [])
-            ]);
+            ], {
+                validarBodegasBloqueadas: (bodegas) => validarCentrosBodegasBloqueadas(bodegas, {
+                    [previo.ordenSalida.bodegaId]: previo.ordenSalida.centroId,
+                    ...(bodegaDestinoId ? { [bodegaDestinoId]: previo.ordenSalida.centroId } : {})
+                })
+            });
             await devolverStock(tx, {
                 productoId: previo.productoId,
                 bodegaId: previo.ordenSalida.bodegaId,
@@ -417,7 +425,12 @@ export async function eliminarDetalleSalida(detalleId: string): Promise<ActionSt
             await bloquearYValidarAcreditaciones(tx, [
                 { bodegaId: detalle.ordenSalida.bodegaId, productoIds: [detalle.productoId] },
                 ...(esTraspaso && bodegaDestinoId ? [{ bodegaId: bodegaDestinoId, productoIds: [] }] : [])
-            ]);
+            ], {
+                validarBodegasBloqueadas: (bodegas) => validarCentrosBodegasBloqueadas(bodegas, {
+                    [detalle.ordenSalida.bodegaId]: detalle.ordenSalida.centroId,
+                    ...(bodegaDestinoId ? { [bodegaDestinoId]: detalle.ordenSalida.centroId } : {})
+                })
+            });
             await devolverStock(tx, {
                 productoId: detalle.productoId,
                 bodegaId: detalle.ordenSalida.bodegaId,
@@ -586,6 +599,7 @@ export async function anularPrestamoAction(ordenSalidaId: string, motivo: string
         await prisma.$transaction((tx) => anularPrestamoTransaccional(tx, {
             ordenSalidaId: orden.id,
             bodegaId: orden.bodegaId,
+            centroId: orden.centroId,
             motivo: motivoTrim,
             detalles: orden.detalles
         }));

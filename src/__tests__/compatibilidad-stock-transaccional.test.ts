@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 // lib
 import {
     bloquearBodegasPorId,
-    bloquearYValidarAcreditaciones
+    bloquearYValidarAcreditaciones,
+    validarCentrosBodegasBloqueadas
 } from "@/shared/lib/compatibilidad-stock-transaccional";
 
 interface ConsultaSql {
@@ -123,5 +124,27 @@ describe("compatibilidad de stock transaccional", () => {
         ).rejects.toThrow("Los productos de aseo solo pueden ingresarse en bodegas de aseo.");
         expect(queryRaw).toHaveBeenCalledTimes(2);
         expect(obtenerConsulta(queryRaw, 1).values).toEqual([10, 20]);
+    });
+
+    it("rechaza si una bodega bloqueada fue movida fuera del centro esperado", () => {
+        const bodegas = new Map([
+            ["bodega-origen", { centroId: "centro-nuevo", tipo: "CLINICA" as const, estado: true }]
+        ]);
+
+        expect(() => validarCentrosBodegasBloqueadas(bodegas, {
+            "bodega-origen": "centro-original"
+        })).toThrow("La bodega seleccionada ya no pertenece al centro esperado.");
+    });
+
+    it("acepta varias bodegas bloqueadas cuando cada una conserva su centro esperado", () => {
+        const bodegas = new Map([
+            ["bodega-origen", { centroId: "centro-a", tipo: "CLINICA" as const, estado: true }],
+            ["bodega-destino", { centroId: "centro-b", tipo: "ASEO" as const, estado: true }]
+        ]);
+
+        expect(() => validarCentrosBodegasBloqueadas(bodegas, {
+            "bodega-origen": "centro-a",
+            "bodega-destino": "centro-b"
+        })).not.toThrow();
     });
 });

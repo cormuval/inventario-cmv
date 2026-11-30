@@ -1,7 +1,10 @@
 import type { Prisma, PrismaClient, TipoBodega } from "@prisma/client";
 
 // lib
-import { bloquearYValidarAcreditaciones } from "@/shared/lib/compatibilidad-stock-transaccional";
+import {
+    bloquearYValidarAcreditaciones,
+    validarCentrosBodegasBloqueadas
+} from "@/shared/lib/compatibilidad-stock-transaccional";
 
 // utils
 import { validarSalidaLoteCaducado } from "@/modules/stock/utils/movimientos";
@@ -38,6 +41,7 @@ export interface CrearOrdenSalidaTransaccionalInput {
 export interface AnularPrestamoTransaccionalInput {
     ordenSalidaId: string;
     bodegaId: string;
+    centroId: string;
     motivo: string;
     detalles: readonly DetalleSalidaTransaccional[];
 }
@@ -80,17 +84,25 @@ export async function crearOrdenSalidaTransaccional(
     const esTraspasoBodega = tipoNormalizado === "a otra bodega";
     const esAOtroCentro = tipoNormalizado === "a otros centros";
 
-    if (esTraspasoBodega && input.bodegaDestinoId) {
-        await bloquearYValidarAcreditaciones(tx, [
-            { bodegaId: input.bodegaId, productoIds: [] },
-            {
+    const acreditaciones = [
+        { bodegaId: input.bodegaId, productoIds: [] },
+        ...((esTraspasoBodega || esAOtroCentro) && input.bodegaDestinoId
+            ? [{
                 bodegaId: input.bodegaDestinoId,
                 productoIds: input.detalles.map((detalle) => detalle.productoId)
-            }
-        ]);
-    } else if (esAOtroCentro && input.bodegaDestinoId) {
-        await asegurarCompatibilidadDestino(tx, input.bodegaDestinoId, input.detalles);
+            }]
+            : [])
+    ];
+    const centrosEsperados: Record<string, string> = { [input.bodegaId]: input.centroId };
+    if (input.bodegaDestinoId && esTraspasoBodega) {
+        centrosEsperados[input.bodegaDestinoId] = input.centroId;
     }
+    if (input.bodegaDestinoId && esAOtroCentro && input.centroDestinoId) {
+        centrosEsperados[input.bodegaDestinoId] = input.centroDestinoId;
+    }
+    await bloquearYValidarAcreditaciones(tx, acreditaciones, {
+        validarBodegasBloqueadas: (bodegas) => validarCentrosBodegasBloqueadas(bodegas, centrosEsperados)
+    });
 
     const nuevaOrden = await tx.ordenSalida.create({
         data: {
@@ -209,7 +221,11 @@ export async function anularPrestamoTransaccional(
     await bloquearYValidarAcreditaciones(tx, [{
         bodegaId: input.bodegaId,
         productoIds: input.detalles.map((detalle) => detalle.productoId)
-    }]);
+    }], {
+        validarBodegasBloqueadas: (bodegas) => validarCentrosBodegasBloqueadas(bodegas, {
+            [input.bodegaId]: input.centroId
+        })
+    });
     const { count } = await tx.ordenSalida.updateMany({
         where: {
             id: input.ordenSalidaId,

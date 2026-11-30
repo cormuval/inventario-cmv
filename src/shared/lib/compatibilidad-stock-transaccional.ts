@@ -29,6 +29,17 @@ interface OpcionesBloqueoBodegas {
     permitirInactivas?: boolean;
 }
 
+export function validarCentrosBodegasBloqueadas(
+    bodegas: ReadonlyMap<string, BodegaBloqueada>,
+    centrosEsperadosPorBodega: Readonly<Record<string, string>>
+): void {
+    for (const [bodegaId, centroIdEsperado] of Object.entries(centrosEsperadosPorBodega)) {
+        if (bodegas.get(bodegaId)?.centroId !== centroIdEsperado) {
+            throw new Error("La bodega seleccionada ya no pertenece al centro esperado.");
+        }
+    }
+}
+
 export async function bloquearBodegasPorId(
     tx: Prisma.TransactionClient,
     bodegaIds: readonly string[],

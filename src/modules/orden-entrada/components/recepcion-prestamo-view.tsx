@@ -81,7 +81,7 @@ export function RecepcionPrestamoView({
                 ? prestamo.bodegaDestinoSugeridaId
                 : undefined;
 
-            return sugerenciaCompatible ?? bodegasFiltradas[0]?.id ?? "";
+            return sugerenciaCompatible ?? "";
         });
     }, [bodegasFiltradas, prestamo]);
 
@@ -283,6 +283,7 @@ export function RecepcionPrestamoView({
                                             required
                                             className="bg-white"
                                         >
+                                            <option value="">Seleccione una bodega</option>
                                             {bodegasFiltradas.map((b) => (
                                                 <option key={b.id} value={b.id}>
                                                     {b.nombre}
@@ -307,7 +308,7 @@ export function RecepcionPrestamoView({
                             <div className="pt-2 flex justify-end">
                                 <Button
                                     type="submit"
-                                    disabled={confirmando || bodegasFiltradas.length === 0}
+                                    disabled={confirmando || !bodegaDestinoId || bodegasFiltradas.length === 0}
                                     className="bg-teal-700 hover:bg-teal-800 text-white font-medium flex items-center gap-2"
                                 >
                                     <PackageCheck className="h-4 w-4" />

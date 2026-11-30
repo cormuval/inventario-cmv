@@ -55,7 +55,14 @@ export function transformarBodegas(filas: BodegaOrigen[], centros: Set<string>):
             resultado.rechazos.push(rechazo("Bodega", id, "campo_requerido", "Nombre de bodega vacío"));
             continue;
         }
-        resultado.aceptados.push({ id, nombre: recortar(nombre), centroId, estado: estado(fila.Estado) });
+        const nombreNormalizado = recortar(nombre);
+        resultado.aceptados.push({
+            id,
+            nombre: nombreNormalizado,
+            centroId,
+            estado: estado(fila.Estado),
+            tipo: nombreNormalizado.toUpperCase().includes("ASEO") ? "ASEO" : "CLINICA"
+        });
     }
     return resultado;
 }

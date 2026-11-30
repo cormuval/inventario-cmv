@@ -25,7 +25,8 @@ vi.mock("@/shared/lib/auth", async (importOriginal) => {
 
 vi.mock("@/shared/lib/logger", () => ({ AuditLogger: { log: vi.fn() } }));
 
-vi.mock("@/shared/lib/compatibilidad-stock-transaccional", () => ({
+vi.mock("@/shared/lib/compatibilidad-stock-transaccional", async (importOriginal) => ({
+    ...await importOriginal<typeof import("@/shared/lib/compatibilidad-stock-transaccional")>(),
     bloquearYValidarAcreditaciones: vi.fn()
 }));
 
@@ -132,8 +133,39 @@ describe("traspaso a otra bodega en el mismo centro", () => {
         expect(bloquearYValidarAcreditaciones).toHaveBeenCalledWith(tx, [
             { bodegaId: "b1", productoIds: [] },
             { bodegaId: "b2", productoIds: [1] }
-        ]);
+        ], expect.objectContaining({ validarBodegasBloqueadas: expect.any(Function) }));
         expect(tx.ordenSalida.create).not.toHaveBeenCalled();
+    });
+
+    it("rechaza si origen o destino dejan de pertenecer al centro antes del lock", async () => {
+        sesionOperador();
+        vi.mocked(prisma.bodega.findUnique).mockResolvedValue(bodegaVacunatorio as never);
+        const tx = {
+            ordenSalida: { create: vi.fn() },
+            ordenSalidaDetalle: { create: vi.fn() },
+            stock: { findUnique: vi.fn(), update: vi.fn(), upsert: vi.fn() }
+        };
+        vi.mocked(prisma.$transaction).mockImplementation((async (fn: (client: unknown) => Promise<unknown>) => fn(tx)) as never);
+        vi.mocked(bloquearYValidarAcreditaciones).mockImplementationOnce(async (_tx, _acreditaciones, opciones) => {
+            opciones?.validarBodegasBloqueadas?.(new Map([
+                ["b1", { centroId: "centro-1", tipo: "CLINICA", estado: true }],
+                ["b2", { centroId: "centro-2", tipo: "CLINICA", estado: true }]
+            ]));
+            return new Map();
+        });
+
+        const resultado = await crearOrdenSalida(
+            { ok: false, message: "" },
+            crearFormDataTraspaso({ bodegaDestinoId: "b2" })
+        );
+
+        expect(resultado).toMatchObject({
+            ok: false,
+            message: "La bodega seleccionada ya no pertenece al centro esperado."
+        });
+        expect(tx.ordenSalida.create).not.toHaveBeenCalled();
+        expect(tx.stock.update).not.toHaveBeenCalled();
+        expect(tx.stock.upsert).not.toHaveBeenCalled();
     });
 
     it("rechaza íntegramente un traspaso mixto si la validación bloqueada detecta una línea incompatible", async () => {
@@ -178,7 +210,7 @@ describe("traspaso a otra bodega en el mismo centro", () => {
         expect(bloquearYValidarAcreditaciones).toHaveBeenCalledWith(tx, [
             { bodegaId: "b1", productoIds: [] },
             { bodegaId: "b2", productoIds: [1, 2] }
-        ]);
+        ], expect.objectContaining({ validarBodegasBloqueadas: expect.any(Function) }));
         expect(tx.ordenSalida.create).not.toHaveBeenCalled();
         expect(tx.stock.update).not.toHaveBeenCalled();
         expect(tx.stock.upsert).not.toHaveBeenCalled();
@@ -219,7 +251,7 @@ describe("traspaso a otra bodega en el mismo centro", () => {
         expect(bloquearYValidarAcreditaciones).toHaveBeenCalledWith(tx, [
             { bodegaId: "b1", productoIds: [] },
             { bodegaId: "a-destino", productoIds: [1] }
-        ]);
+        ], expect.objectContaining({ validarBodegasBloqueadas: expect.any(Function) }));
         expect(vi.mocked(bloquearYValidarAcreditaciones).mock.invocationCallOrder[0]).toBeLessThan(
             tx.ordenSalida.create.mock.invocationCallOrder[0]
         );
@@ -607,7 +639,12 @@ describe("traspaso a otra bodega en el mismo centro", () => {
         expect(bloquearYValidarAcreditaciones).toHaveBeenCalledWith(tx, [
             { bodegaId: "b1", productoIds: [1] },
             { bodegaId: "b2", productoIds: [2] }
-        ]);
+        ], expect.objectContaining({ validarBodegasBloqueadas: expect.any(Function) }));
+        const opcionesBloqueo = vi.mocked(bloquearYValidarAcreditaciones).mock.calls[0][2];
+        expect(() => opcionesBloqueo?.validarBodegasBloqueadas?.(new Map([
+            ["b1", { centroId: "centro-1", tipo: "CLINICA", estado: true }],
+            ["b2", { centroId: "centro-reasignado", tipo: "CLINICA", estado: true }]
+        ]))).toThrow("La bodega seleccionada ya no pertenece al centro esperado.");
         expect(tx.stock.upsert).not.toHaveBeenCalled();
         expect(tx.stock.update).not.toHaveBeenCalled();
         expect(tx.ordenSalidaDetalle.update).not.toHaveBeenCalled();
@@ -654,7 +691,12 @@ describe("traspaso a otra bodega en el mismo centro", () => {
         expect(bloquearYValidarAcreditaciones).toHaveBeenCalledWith(tx, [
             { bodegaId: "b1", productoIds: [1] },
             { bodegaId: "b2", productoIds: [] }
-        ]);
+        ], expect.objectContaining({ validarBodegasBloqueadas: expect.any(Function) }));
+        const opcionesBloqueo = vi.mocked(bloquearYValidarAcreditaciones).mock.calls[0][2];
+        expect(() => opcionesBloqueo?.validarBodegasBloqueadas?.(new Map([
+            ["b1", { centroId: "centro-reasignado", tipo: "CLINICA", estado: true }],
+            ["b2", { centroId: "centro-1", tipo: "CLINICA", estado: true }]
+        ]))).toThrow("La bodega seleccionada ya no pertenece al centro esperado.");
         expect(tx.stock.upsert).not.toHaveBeenCalled();
         expect(tx.stock.update).not.toHaveBeenCalled();
         expect(tx.ordenSalidaDetalle.delete).not.toHaveBeenCalled();

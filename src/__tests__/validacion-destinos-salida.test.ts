@@ -36,7 +36,8 @@ vi.mock("@/shared/lib/inventario-alcance", () => ({
 
 vi.mock("@/shared/lib/logger", () => ({ AuditLogger: { log: vi.fn() } }));
 
-vi.mock("@/shared/lib/compatibilidad-stock-transaccional", () => ({
+vi.mock("@/shared/lib/compatibilidad-stock-transaccional", async (importOriginal) => ({
+    ...await importOriginal<typeof import("@/shared/lib/compatibilidad-stock-transaccional")>(),
     bloquearYValidarAcreditaciones: vi.fn()
 }));
 
@@ -141,7 +142,48 @@ describe("Validación de Destinos y Bodega Destino en Órdenes de Salida", () =>
 
             expect(res.ok).toBe(true);
             expect(res.id).toBe("ord-1");
-            expect(bloquearYValidarAcreditaciones).not.toHaveBeenCalled();
+            expect(bloquearYValidarAcreditaciones).toHaveBeenCalledWith(
+                expect.anything(),
+                [{ bodegaId: "b1", productoIds: [] }],
+                expect.objectContaining({ validarBodegasBloqueadas: expect.any(Function) })
+            );
+        });
+
+        it("rechaza Consumo Interno si la bodega origen cambia de centro antes del lock", async () => {
+            vi.mocked(prisma.unidad.findFirst).mockResolvedValue({
+                id: "u-1",
+                descripcion: "Box Médico / Consulta Médica"
+            } as never);
+            const stockMock = {
+                id: "stk-1",
+                bodegaId: "b1",
+                productoId: 1,
+                lote: "LOT-1",
+                cantidadDisponible: 10,
+                fechaCaducidad: new Date("2027-12-31")
+            };
+            const tx = {
+                ordenSalida: { create: vi.fn() },
+                ordenSalidaDetalle: { create: vi.fn() },
+                stock: { findUnique: vi.fn(), update: vi.fn() }
+            };
+            vi.mocked(prisma.stock.findUnique).mockResolvedValue(stockMock as never);
+            vi.mocked(prisma.$transaction).mockImplementation((async (callback: (client: unknown) => Promise<unknown>) => callback(tx)) as never);
+            vi.mocked(bloquearYValidarAcreditaciones).mockImplementationOnce(async (_tx, _acreditaciones, opciones) => {
+                opciones?.validarBodegasBloqueadas?.(new Map([
+                    ["b1", { centroId: "centro-2", tipo: "CLINICA", estado: true }]
+                ]));
+                return new Map();
+            });
+
+            const res = await crearOrdenSalida(initialState, crearFormDataConsumo("Box Médico / Consulta Médica"));
+
+            expect(res).toMatchObject({
+                ok: false,
+                message: "La bodega seleccionada ya no pertenece al centro esperado."
+            });
+            expect(tx.ordenSalida.create).not.toHaveBeenCalled();
+            expect(tx.stock.update).not.toHaveBeenCalled();
         });
 
         it("rechaza Consumo Interno si el destino es una causal de merma", async () => {

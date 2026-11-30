@@ -541,6 +541,30 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
         expect(await movimientoDb.ordenEntrada.count()).toBe(0);
     });
 
+    it("cambio de centro primero: la entrada espera y rechaza sin escrituras", async () => {
+        const escenario = await crearEscenarioBase();
+
+        const resultado = await competirConPrimariaRetenida(
+            reclasificacionDb,
+            (tx) => reclasificar(tx, {
+                bodegaId: escenario.bodegaUnoId,
+                centroId: escenario.centroDestinoId,
+                tipo: "CLINICA"
+            }),
+            movimientoDb,
+            (tx) => entradaManual(tx, escenario)
+        );
+
+        expectLockWaitBodega(resultado.lockWait);
+        expect(resultado.primaria.status).toBe("fulfilled");
+        expectRejectedWith(resultado.secundaria, "La bodega seleccionada ya no pertenece al centro esperado.");
+        expect(await movimientoDb.bodega.findUniqueOrThrow({ where: { id: escenario.bodegaUnoId } })).toMatchObject({
+            centroId: escenario.centroDestinoId
+        });
+        expect(await movimientoDb.stock.count()).toBe(0);
+        expect(await movimientoDb.ordenEntrada.count()).toBe(0);
+    });
+
     it("traspaso primero: la reclasificación espera y rechaza el stock acreditado", async () => {
         const escenario = await crearEscenarioBase();
         await crearStock(escenario, escenario.bodegaUnoId, 10, "LOTE-TRASPASO");
@@ -675,6 +699,7 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
         await expect(movimientoDb.$transaction((tx) => anularPrestamoTransaccional(tx, {
             ordenSalidaId: prestamo.ordenId,
             bodegaId: escenario.bodegaUnoId,
+            centroId: escenario.centroOrigenId,
             motivo: "Reversión de integración",
             detalles: [{
                 productoId: escenario.productoClinicoId,

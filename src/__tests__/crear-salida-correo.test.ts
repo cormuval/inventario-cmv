@@ -13,6 +13,10 @@ import { enviarComprobanteSalida } from "@/modules/orden-salida/utils/envio-comp
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/auth", () => ({ auth: vi.fn() }));
 vi.mock("@/shared/lib/logger", () => ({ AuditLogger: { log: vi.fn() } }));
+vi.mock("@/shared/lib/compatibilidad-stock-transaccional", async (importOriginal) => ({
+    ...await importOriginal<typeof import("@/shared/lib/compatibilidad-stock-transaccional")>(),
+    bloquearYValidarAcreditaciones: vi.fn().mockResolvedValue(new Map())
+}));
 vi.mock("@/shared/lib/inventario-alcance", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/shared/lib/inventario-alcance")>()),
     validarCentroBodegaEnAlcance: vi.fn().mockResolvedValue(undefined)

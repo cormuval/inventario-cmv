@@ -115,7 +115,7 @@ describe("RecepcionPrestamoView UI", () => {
         expect(within(selector).queryByRole("option", { name: "Aseo Playa Ancha" })).not.toBeInTheDocument();
     });
 
-    it("descarta la bodega sugerida incompatible y confirma con una opción compatible", async () => {
+    it("descarta la sugerencia incompatible y exige elegir manualmente una bodega compatible", async () => {
         vi.mocked(actions.buscarPrestamoPorCodigoAction).mockResolvedValue({
             ok: true,
             message: "Localizado",
@@ -135,6 +135,15 @@ describe("RecepcionPrestamoView UI", () => {
         await user.click(screen.getByRole("button", { name: /localizar envío/i }));
 
         const selector = await screen.findByLabelText(/bodega de destino/i);
+        const botonConfirmar = screen.getByRole("button", { name: /confirmar recepción e ingresar a bodega/i });
+
+        expect(selector).toHaveValue("");
+        expect(within(selector).getByRole("option", { name: /seleccione una bodega/i })).toBeInTheDocument();
+        expect(botonConfirmar).toBeDisabled();
+        expect(actions.confirmarRecepcionPrestamoAction).not.toHaveBeenCalled();
+
+        await user.selectOptions(selector, "b-pa-1");
+        expect(botonConfirmar).toBeEnabled();
         await user.click(screen.getByRole("button", { name: /confirmar recepción e ingresar a bodega/i }));
 
         expect(selector).toHaveValue("b-pa-1");
