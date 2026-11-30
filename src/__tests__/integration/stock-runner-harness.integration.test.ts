@@ -34,7 +34,7 @@ describe.runIf(esHarnessRunner)("worker mínimo del runner de integración", () 
         expect(databaseUrl).toBeTruthy();
         expect(syncDir).toBeTruthy();
         expect(runnerId).toBeTruthy();
-        expect(["success", "survivor", "fail"]).toContain(mode);
+        expect(["success", "survivor", "fail", "timeout"]).toContain(mode);
 
         const client = new PrismaClient({ datasourceUrl: databaseUrl });
         try {
@@ -67,6 +67,11 @@ describe.runIf(esHarnessRunner)("worker mínimo del runner de integración", () 
                     return false;
                 }
             }, "la liberación del runner sobreviviente");
+            return;
+        }
+
+        if (mode === "timeout") {
+            await esperarCondicion(async () => false, "la terminación externa del runner");
             return;
         }
 

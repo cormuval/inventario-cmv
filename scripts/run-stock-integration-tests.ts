@@ -5,8 +5,9 @@ import {
     crearDatabaseUrlIntegracion
 } from "./stock-integration-database-url";
 import {
-    crearProyectoIntegracion,
-    leerPuertoPublicado
+    crearProyectoRunnerIntegracion,
+    leerPuertoPublicado,
+    seleccionarTestFileIntegracion
 } from "./stock-integration-runtime";
 
 const composeFile = "docker-compose.integration.yml";
@@ -39,7 +40,7 @@ function run(
         }
 
         child.once("error", reject);
-        child.once("exit", (code, signal) => {
+        child.once("close", (code, signal) => {
             if (code === 0) {
                 resolve(output);
                 return;
@@ -58,21 +59,10 @@ function crearArgumentosCompose(projectName: string, args: readonly string[]): s
     return ["compose", "-p", projectName, "-f", composeFile, ...args];
 }
 
-function leerTestFile(): string | undefined {
-    const testFile = process.env.STOCK_INTEGRATION_TEST_FILE;
-
-    if (testFile !== undefined && !/^[a-zA-Z0-9_./-]+$/.test(testFile)) {
-        throw new Error("STOCK_INTEGRATION_TEST_FILE contiene caracteres no permitidos.");
-    }
-
-    return testFile;
-}
-
 async function main(): Promise<void> {
-    const projectName = crearProyectoIntegracion(
-        process.env.STOCK_INTEGRATION_RUN_ID
-    );
     const baseEnv = { ...process.env };
+    const testFile = seleccionarTestFileIntegracion(baseEnv);
+    const projectName = crearProyectoRunnerIntegracion(baseEnv);
     let primaryError: unknown;
 
     try {
@@ -98,7 +88,6 @@ async function main(): Promise<void> {
         console.log(`STOCK_INTEGRATION_RUNTIME ${JSON.stringify({ projectName, port })}`);
 
         await run("npx", ["prisma", "migrate", "deploy"], integrationEnv);
-        const testFile = leerTestFile();
         const vitestArgs = [
             "vitest",
             "run",

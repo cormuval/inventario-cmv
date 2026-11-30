@@ -1,5 +1,4 @@
-import { spawn } from "node:child_process";
-import { execFile } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,6 +13,7 @@ const proyectosCreados = new Set<string>();
 
 interface RunnerResult {
     code: number | null;
+    signal: NodeJS.Signals | null;
     output: string;
 }
 
@@ -22,12 +22,20 @@ interface RuntimeInfo {
     port: number;
 }
 
+interface RunnerHandle {
+    child: ChildProcess;
+    completion: Promise<RunnerResult>;
+    runtime: Promise<RuntimeInfo | null>;
+    closed: boolean;
+}
+
 function iniciarRunner(input: {
     runId: string;
     runnerId: string;
-    mode: "success" | "survivor" | "fail";
+    mode: "success" | "survivor" | "fail" | "timeout";
     syncDir: string;
-}): Promise<RunnerResult> {
+    env?: Record<string, string | undefined>;
+}): RunnerHandle {
     const command = "npx";
     const args = ["tsx", "scripts/run-stock-integration-tests.ts"];
     const executable = process.platform === "win32"
@@ -46,24 +54,77 @@ function iniciarRunner(input: {
             STOCK_RUNNER_HARNESS: "1",
             STOCK_RUNNER_HARNESS_MODE: input.mode,
             STOCK_RUNNER_ID: input.runnerId,
-            STOCK_RUNNER_SYNC_DIR: input.syncDir
+            STOCK_RUNNER_SYNC_DIR: input.syncDir,
+            ...input.env
         },
+        detached: process.platform !== "win32",
         shell: false,
         stdio: ["ignore", "pipe", "pipe"]
     });
     let output = "";
+    let runtimeSettled = false;
+    let resolveRuntime!: (runtime: RuntimeInfo | null) => void;
+    const runtime = new Promise<RuntimeInfo | null>((resolve) => {
+        resolveRuntime = resolve;
+    });
+    const handle: RunnerHandle = {
+        child,
+        completion: Promise.resolve({ code: null, signal: null, output: "" }),
+        runtime,
+        closed: false
+    };
+
+    const capturarRuntime = (): void => {
+        if (runtimeSettled) {
+            return;
+        }
+
+        const runtimeInfo = leerRuntime(output);
+        if (runtimeInfo) {
+            runtimeSettled = true;
+            resolveRuntime(runtimeInfo);
+        }
+    };
 
     child.stdout.on("data", (chunk: Buffer) => {
         output += chunk.toString();
+        capturarRuntime();
     });
     child.stderr.on("data", (chunk: Buffer) => {
         output += chunk.toString();
+        capturarRuntime();
     });
 
-    return new Promise((resolve, reject) => {
-        child.once("error", reject);
-        child.once("exit", (code) => resolve({ code, output }));
+    handle.completion = new Promise((resolve, reject) => {
+        child.once("error", (error) => {
+            if (!runtimeSettled) {
+                runtimeSettled = true;
+                resolveRuntime(null);
+            }
+            reject(error);
+        });
+        child.once("close", (code, signal) => {
+            handle.closed = true;
+            if (!runtimeSettled) {
+                runtimeSettled = true;
+                resolveRuntime(null);
+            }
+            resolve({ code, signal, output });
+        });
     });
+
+    return handle;
+}
+
+async function obtenerRuntime(handle: RunnerHandle): Promise<RuntimeInfo> {
+    const runtime = await handle.runtime;
+
+    expect(runtime).not.toBeNull();
+    if (runtime === null) {
+        throw new Error("El runner terminó sin publicar su runtime.");
+    }
+
+    return runtime;
 }
 
 function leerRuntime(output: string): RuntimeInfo | null {
@@ -91,6 +152,54 @@ async function esperarArchivo(path: string, timeoutMs = 120_000): Promise<void> 
     }
 
     throw new Error(`Timeout esperando el archivo ${path}.`);
+}
+
+async function terminarArbolRunner(handle: RunnerHandle): Promise<RunnerResult> {
+    if (!handle.closed && handle.child.pid !== undefined) {
+        if (process.platform === "win32") {
+            try {
+                await execFileAsync("taskkill", [
+                    "/PID",
+                    String(handle.child.pid),
+                    "/T",
+                    "/F"
+                ], { encoding: "utf8" });
+            } catch (error) {
+                if (!handle.closed) {
+                    throw error;
+                }
+            }
+        } else {
+            try {
+                process.kill(-handle.child.pid, "SIGTERM");
+            } catch (error) {
+                if (!handle.closed) {
+                    throw error;
+                }
+            }
+        }
+    }
+
+    return handle.completion;
+}
+
+async function esperarRunner(handle: RunnerHandle, timeoutMs: number): Promise<RunnerResult> {
+    const timeout = Symbol("timeout");
+    let timer: NodeJS.Timeout | undefined;
+    const observado = await new Promise<RunnerResult | typeof timeout>((resolve, reject) => {
+        timer = setTimeout(() => resolve(timeout), timeoutMs);
+        handle.completion.then(resolve, reject);
+    });
+
+    if (timer) {
+        clearTimeout(timer);
+    }
+    if (observado !== timeout) {
+        return observado;
+    }
+
+    await terminarArbolRunner(handle);
+    throw new Error(`Timeout esperando el cierre del runner después de ${timeoutMs} ms.`);
 }
 
 async function listarRecursosProyecto(projectName: string): Promise<string[]> {
@@ -141,25 +250,36 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
     () => {
         it("ejecuta dos ciclos simultáneos con proyectos y puertos distintos y sin residuos", async () => {
             const syncDir = await mkdtemp(join(tmpdir(), "stock-runner-success-"));
-            const runIds = [`success-a-${randomUUID()}`, `success-b-${randomUUID()}`];
-            const expectedProjects = runIds.map((runId) => `inventario-stock-integration-${runId}`);
-            expectedProjects.forEach((project) => proyectosCreados.add(project));
+            const runId = `success-repetido-${randomUUID()}`;
 
             try {
-                const results = await Promise.all([
-                    iniciarRunner({ runId: runIds[0], runnerId: "success-a", mode: "success", syncDir }),
-                    iniciarRunner({ runId: runIds[1], runnerId: "success-b", mode: "success", syncDir })
-                ]);
+                const handles = [
+                    iniciarRunner({ runId, runnerId: "success-a", mode: "success", syncDir }),
+                    iniciarRunner({ runId, runnerId: "success-b", mode: "success", syncDir })
+                ];
+                const runtimePromises = handles.map(async (handle) => {
+                    const runtime = await obtenerRuntime(handle);
+                    proyectosCreados.add(runtime.projectName);
+                    return runtime;
+                });
+                const results = await Promise.all(handles.map((handle) => handle.completion));
 
                 expect(results.map((result) => result.code), results.map((result) => result.output).join("\n"))
                     .toEqual([0, 0]);
-                const runtimes = results.map((result) => leerRuntime(result.output));
-                expect(runtimes).toEqual([
-                    { projectName: expectedProjects[0], port: expect.any(Number) },
-                    { projectName: expectedProjects[1], port: expect.any(Number) }
+                const runtimes = await Promise.all(runtimePromises);
+                expect(runtimes.map(({ projectName }) => projectName)).toEqual([
+                    expect.stringMatching(
+                        new RegExp(`^inventario-stock-integration-${runId}-[0-9a-f-]{36}$`)
+                    ),
+                    expect.stringMatching(
+                        new RegExp(`^inventario-stock-integration-${runId}-[0-9a-f-]{36}$`)
+                    )
                 ]);
-                expect(runtimes[0]?.port).not.toBe(runtimes[1]?.port);
-                expect(await Promise.all(expectedProjects.map(listarRecursosProyecto))).toEqual([[], []]);
+                expect(runtimes[0].projectName).not.toBe(runtimes[1].projectName);
+                expect(runtimes[0].port).not.toBe(runtimes[1].port);
+                expect(await Promise.all(
+                    runtimes.map(({ projectName }) => listarRecursosProyecto(projectName))
+                )).toEqual([[], []]);
             } finally {
                 await rm(syncDir, { recursive: true, force: true });
             }
@@ -169,50 +289,103 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
             const syncDir = await mkdtemp(join(tmpdir(), "stock-runner-failure-"));
             const survivorRunId = `survivor-${randomUUID()}`;
             const failingRunId = `failing-${randomUUID()}`;
-            const survivorProject = `inventario-stock-integration-${survivorRunId}`;
-            const failingProject = `inventario-stock-integration-${failingRunId}`;
-            proyectosCreados.add(survivorProject);
-            proyectosCreados.add(failingProject);
-            let survivorPromise: Promise<RunnerResult> | undefined;
+            let survivorHandle: RunnerHandle | undefined;
 
             try {
-                survivorPromise = iniciarRunner({
+                survivorHandle = iniciarRunner({
                     runId: survivorRunId,
                     runnerId: "survivor",
                     mode: "survivor",
                     syncDir
                 });
+                const survivorRuntime = await obtenerRuntime(survivorHandle);
+                proyectosCreados.add(survivorRuntime.projectName);
                 await esperarArchivo(join(syncDir, "survivor.ready"));
-                const failingResult = await iniciarRunner({
+                const failingHandle = iniciarRunner({
                     runId: failingRunId,
                     runnerId: "failing",
                     mode: "fail",
                     syncDir
                 });
+                const failingRuntime = await obtenerRuntime(failingHandle);
+                proyectosCreados.add(failingRuntime.projectName);
+                const failingResult = await failingHandle.completion;
 
                 expect(failingResult.code).not.toBe(0);
-                expect(leerRuntime(failingResult.output)).toEqual({
-                    projectName: failingProject,
-                    port: expect.any(Number)
-                });
-                expect(await listarRecursosProyecto(failingProject)).toEqual([]);
-                expect(await listarContenedoresActivosProyecto(survivorProject)).not.toEqual([]);
+                expect(failingRuntime.projectName).not.toBe(survivorRuntime.projectName);
+                expect(await listarRecursosProyecto(failingRuntime.projectName)).toEqual([]);
+                expect(await listarContenedoresActivosProyecto(survivorRuntime.projectName)).not.toEqual([]);
 
                 await writeFile(join(syncDir, "release-survivor"), "release", "utf8");
-                const survivorResult = await survivorPromise;
+                const survivorResult = await survivorHandle.completion;
                 expect(survivorResult.code, survivorResult.output).toBe(0);
-                expect(leerRuntime(survivorResult.output)).toEqual({
-                    projectName: survivorProject,
-                    port: expect.any(Number)
-                });
-                expect(await listarRecursosProyecto(survivorProject)).toEqual([]);
+                expect(await listarRecursosProyecto(survivorRuntime.projectName)).toEqual([]);
             } finally {
                 await writeFile(join(syncDir, "release-survivor"), "release", "utf8");
-                if (survivorPromise) {
-                    await Promise.race([
-                        survivorPromise,
-                        new Promise((resolve) => setTimeout(resolve, 30_000))
-                    ]);
+                if (survivorHandle) {
+                    try {
+                        await esperarRunner(survivorHandle, 30_000);
+                    } catch (error) {
+                        if (!survivorHandle.closed) {
+                            throw error;
+                        }
+                    }
+                }
+                await rm(syncDir, { recursive: true, force: true });
+            }
+        }, 300_000);
+
+        it("un timeout termina el árbol del runner y espera close antes del cleanup", async () => {
+            const syncDir = await mkdtemp(join(tmpdir(), "stock-runner-timeout-"));
+            const handle = iniciarRunner({
+                runId: `timeout-${randomUUID()}`,
+                runnerId: "timeout",
+                mode: "timeout",
+                syncDir
+            });
+
+            try {
+                const runtime = await obtenerRuntime(handle);
+                proyectosCreados.add(runtime.projectName);
+                await esperarArchivo(join(syncDir, "timeout.ready"));
+
+                await expect(esperarRunner(handle, 500)).rejects.toThrow(
+                    "Timeout esperando el cierre del runner después de 500 ms."
+                );
+                expect(handle.closed).toBe(true);
+                await limpiarProyecto(runtime.projectName);
+                expect(await listarRecursosProyecto(runtime.projectName)).toEqual([]);
+            } finally {
+                if (!handle.closed) {
+                    await terminarArbolRunner(handle);
+                }
+                await rm(syncDir, { recursive: true, force: true });
+            }
+        }, 300_000);
+
+        it("un fallo directo de migrate deploy limpia el proyecto antes de ejecutar Vitest", async () => {
+            const syncDir = await mkdtemp(join(tmpdir(), "stock-runner-migrate-failure-"));
+            const handle = iniciarRunner({
+                runId: `migrate-failure-${randomUUID()}`,
+                runnerId: "migrate-failure",
+                mode: "success",
+                syncDir,
+                env: {
+                    PRISMA_SCHEMA_ENGINE_BINARY: join(syncDir, "schema-engine-inexistente")
+                }
+            });
+
+            try {
+                const runtime = await obtenerRuntime(handle);
+                proyectosCreados.add(runtime.projectName);
+                const result = await handle.completion;
+
+                expect(result.code).not.toBe(0);
+                expect(result.output).toContain("schema-engine-inexistente");
+                expect(await listarRecursosProyecto(runtime.projectName)).toEqual([]);
+            } finally {
+                if (!handle.closed) {
+                    await terminarArbolRunner(handle);
                 }
                 await rm(syncDir, { recursive: true, force: true });
             }
