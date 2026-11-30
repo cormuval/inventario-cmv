@@ -2,11 +2,22 @@ import { spawn } from "node:child_process";
 
 // scripts
 import {
-    DATABASE_URL_INTEGRACION_POR_DEFECTO,
-    validarDatabaseUrlIntegracion
+    crearDatabaseUrlIntegracion
 } from "./stock-integration-database-url";
+import {
+    crearProyectoIntegracion,
+    leerPuertoPublicado
+} from "./stock-integration-runtime";
 
-function run(command: string, args: readonly string[], env: NodeJS.ProcessEnv): Promise<void> {
+const composeFile = "docker-compose.integration.yml";
+const mysqlService = "mysql-integration";
+
+function run(
+    command: string,
+    args: readonly string[],
+    env: NodeJS.ProcessEnv,
+    captureOutput = false
+): Promise<string> {
     return new Promise((resolve, reject) => {
         const executable = process.platform === "win32"
             ? (process.env.ComSpec ?? "cmd.exe")
@@ -17,13 +28,20 @@ function run(command: string, args: readonly string[], env: NodeJS.ProcessEnv): 
         const child = spawn(executable, executableArgs, {
             env,
             shell: false,
-            stdio: "inherit"
+            stdio: captureOutput ? ["inherit", "pipe", "inherit"] : "inherit"
         });
+        let output = "";
+
+        if (captureOutput) {
+            child.stdout?.on("data", (chunk: Buffer) => {
+                output += chunk.toString();
+            });
+        }
 
         child.once("error", reject);
         child.once("exit", (code, signal) => {
             if (code === 0) {
-                resolve();
+                resolve(output);
                 return;
             }
 
@@ -36,26 +54,68 @@ function run(command: string, args: readonly string[], env: NodeJS.ProcessEnv): 
     });
 }
 
+function crearArgumentosCompose(projectName: string, args: readonly string[]): string[] {
+    return ["compose", "-p", projectName, "-f", composeFile, ...args];
+}
+
+function leerTestFile(): string | undefined {
+    const testFile = process.env.STOCK_INTEGRATION_TEST_FILE;
+
+    if (testFile !== undefined && !/^[a-zA-Z0-9_./-]+$/.test(testFile)) {
+        throw new Error("STOCK_INTEGRATION_TEST_FILE contiene caracteres no permitidos.");
+    }
+
+    return testFile;
+}
+
 async function main(): Promise<void> {
-    const databaseUrl = validarDatabaseUrlIntegracion(
-        process.env.DATABASE_URL_INTEGRATION ?? DATABASE_URL_INTEGRACION_POR_DEFECTO
+    const projectName = crearProyectoIntegracion(
+        process.env.STOCK_INTEGRATION_RUN_ID
     );
-    const integrationEnv = {
-        ...process.env,
-        DATABASE_URL: databaseUrl,
-        STOCK_INTEGRATION_TESTS: "1"
-    };
+    const baseEnv = { ...process.env };
     let primaryError: unknown;
 
     try {
-        await run("npm", ["run", "services:integration:up"], integrationEnv);
+        await run("docker", crearArgumentosCompose(projectName, [
+            "up",
+            "-d",
+            "--wait",
+            "--wait-timeout",
+            "120"
+        ]), baseEnv);
+        const portOutput = await run("docker", crearArgumentosCompose(projectName, [
+            "port",
+            mysqlService,
+            "3306"
+        ]), baseEnv, true);
+        const port = leerPuertoPublicado(portOutput);
+        const databaseUrl = crearDatabaseUrlIntegracion(port);
+        const integrationEnv = {
+            ...baseEnv,
+            DATABASE_URL: databaseUrl,
+            STOCK_INTEGRATION_TESTS: "1"
+        };
+        console.log(`STOCK_INTEGRATION_RUNTIME ${JSON.stringify({ projectName, port })}`);
+
         await run("npx", ["prisma", "migrate", "deploy"], integrationEnv);
-        await run("npx", ["vitest", "run", "--config", "vitest.integration.config.ts"], integrationEnv);
+        const testFile = leerTestFile();
+        const vitestArgs = [
+            "vitest",
+            "run",
+            ...(testFile ? [testFile] : []),
+            "--config",
+            "vitest.integration.config.ts"
+        ];
+        await run("npx", vitestArgs, integrationEnv);
     } catch (error) {
         primaryError = error;
     } finally {
         try {
-            await run("npm", ["run", "services:integration:down"], integrationEnv);
+            await run("docker", crearArgumentosCompose(projectName, [
+                "down",
+                "-v",
+                "--remove-orphans"
+            ]), baseEnv);
         } catch (cleanupError) {
             if (primaryError === undefined) {
                 primaryError = cleanupError;

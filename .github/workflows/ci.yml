@@ -48,9 +48,5 @@ jobs:
             - name: Tests de concurrencia de stock con MySQL 8.4
               run: npm run test:integration:stock
 
-            - name: Limpiar MySQL de integración
-              if: always()
-              run: npm run services:integration:down
-
             - name: Build
               run: npm run build

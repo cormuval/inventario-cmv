@@ -19,9 +19,9 @@
         "db:studio": "prisma studio",
         "services:up": "docker compose up -d",
         "services:down": "docker compose down",
-        "services:integration:up": "docker compose -p inventario-stock-integration -f docker-compose.integration.yml up -d --wait --wait-timeout 120",
-        "services:integration:down": "docker compose -p inventario-stock-integration -f docker-compose.integration.yml down -v --remove-orphans",
-        "test:integration:stock": "tsx scripts/run-stock-integration-tests.ts"
+        "test:integration:stock": "npm run test:integration:stock:aislamiento && npm run test:integration:stock:runner",
+        "test:integration:stock:aislamiento": "vitest run src/__tests__/integration/stock-runner-aislamiento.integration.test.ts --config vitest.integration.config.ts",
+        "test:integration:stock:runner": "tsx scripts/run-stock-integration-tests.ts"
     },
     "dependencies": {
         "@hookform/resolvers": "^3.10.0",
