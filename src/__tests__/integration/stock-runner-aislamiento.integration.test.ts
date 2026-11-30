@@ -10,6 +10,12 @@ import { afterEach, describe, expect, it } from "vitest";
 const execFileAsync = promisify(execFile);
 const runtimePrefix = "STOCK_INTEGRATION_RUNTIME ";
 const proyectosCreados = new Set<string>();
+const deadlineRuntimeMs = 120_000;
+const deadlineRunnerMs = 180_000;
+const graciaSigtermMs = 1_000;
+const deadlineSigkillMs = 5_000;
+const deadlineTaskkillMs = 10_000;
+const timeoutSymbol = Symbol("timeout");
 
 interface RunnerResult {
     code: number | null;
@@ -74,12 +80,24 @@ function iniciarRunner(input: {
         closed: false
     };
 
-    const capturarRuntime = (): void => {
+    let runtimeBuffer = "";
+    const capturarRuntime = (chunk: Buffer): void => {
         if (runtimeSettled) {
             return;
         }
 
-        const runtimeInfo = leerRuntime(output);
+        runtimeBuffer += chunk.toString();
+        const ultimoSalto = Math.max(
+            runtimeBuffer.lastIndexOf("\n"),
+            runtimeBuffer.lastIndexOf("\r")
+        );
+        if (ultimoSalto === -1) {
+            return;
+        }
+
+        const lineasCompletas = runtimeBuffer.slice(0, ultimoSalto + 1);
+        runtimeBuffer = runtimeBuffer.slice(ultimoSalto + 1);
+        const runtimeInfo = leerRuntime(lineasCompletas);
         if (runtimeInfo) {
             runtimeSettled = true;
             resolveRuntime(runtimeInfo);
@@ -88,11 +106,10 @@ function iniciarRunner(input: {
 
     child.stdout.on("data", (chunk: Buffer) => {
         output += chunk.toString();
-        capturarRuntime();
+        capturarRuntime(chunk);
     });
     child.stderr.on("data", (chunk: Buffer) => {
         output += chunk.toString();
-        capturarRuntime();
     });
 
     handle.completion = new Promise((resolve, reject) => {
@@ -116,27 +133,68 @@ function iniciarRunner(input: {
     return handle;
 }
 
-async function obtenerRuntime(handle: RunnerHandle): Promise<RuntimeInfo> {
-    const runtime = await handle.runtime;
+async function obtenerRuntime(
+    handle: RunnerHandle,
+    timeoutMs = deadlineRuntimeMs
+): Promise<RuntimeInfo> {
+    const observado = await observarPromesa(handle.runtime, timeoutMs);
 
-    expect(runtime).not.toBeNull();
-    if (runtime === null) {
+    if (observado === timeoutSymbol) {
+        await terminarArbolRunner(handle);
+        throw new Error(`Timeout esperando el runtime del runner después de ${timeoutMs} ms.`);
+    }
+
+    expect(observado).not.toBeNull();
+    if (observado === null) {
         throw new Error("El runner terminó sin publicar su runtime.");
     }
 
-    return runtime;
+    return observado;
 }
 
 function leerRuntime(output: string): RuntimeInfo | null {
-    const line = output
-        .split(/\r?\n/)
-        .find((candidate) => candidate.startsWith(runtimePrefix));
+    const lineas = output.split(/\r?\n/);
+    lineas.pop();
 
-    if (!line) {
-        return null;
+    for (const line of lineas) {
+        if (!line.startsWith(runtimePrefix)) {
+            continue;
+        }
+
+        try {
+            const runtime = JSON.parse(line.slice(runtimePrefix.length)) as Partial<RuntimeInfo>;
+            if (
+                typeof runtime.projectName === "string"
+                && Number.isInteger(runtime.port)
+                && (runtime.port ?? 0) > 0
+            ) {
+                return runtime as RuntimeInfo;
+            }
+        } catch {
+            continue;
+        }
     }
 
-    return JSON.parse(line.slice(runtimePrefix.length)) as RuntimeInfo;
+    return null;
+}
+
+function crearHandleProcesoPrueba(child: ChildProcess): RunnerHandle {
+    const handle: RunnerHandle = {
+        child,
+        completion: Promise.resolve({ code: null, signal: null, output: "" }),
+        runtime: Promise.resolve(null),
+        closed: false
+    };
+
+    handle.completion = new Promise((resolve, reject) => {
+        child.once("error", reject);
+        child.once("close", (code, signal) => {
+            handle.closed = true;
+            resolve({ code, signal, output: "" });
+        });
+    });
+
+    return handle;
 }
 
 async function esperarArchivo(path: string, timeoutMs = 120_000): Promise<void> {
@@ -154,47 +212,105 @@ async function esperarArchivo(path: string, timeoutMs = 120_000): Promise<void> 
     throw new Error(`Timeout esperando el archivo ${path}.`);
 }
 
+async function observarPromesa<T>(
+    promise: Promise<T>,
+    timeoutMs: number
+): Promise<T | typeof timeoutSymbol> {
+    let timer: NodeJS.Timeout | undefined;
+
+    try {
+        return await new Promise<T | typeof timeoutSymbol>((resolve, reject) => {
+            timer = setTimeout(() => resolve(timeoutSymbol), timeoutMs);
+            promise.then(resolve, reject);
+        });
+    } finally {
+        if (timer) {
+            clearTimeout(timer);
+        }
+    }
+}
+
+async function observarCierreRunner(
+    handle: RunnerHandle,
+    timeoutMs: number
+): Promise<RunnerResult | typeof timeoutSymbol> {
+    return observarPromesa(handle.completion, timeoutMs);
+}
+
 async function terminarArbolRunner(handle: RunnerHandle): Promise<RunnerResult> {
-    if (!handle.closed && handle.child.pid !== undefined) {
-        if (process.platform === "win32") {
-            try {
-                await execFileAsync("taskkill", [
-                    "/PID",
-                    String(handle.child.pid),
-                    "/T",
-                    "/F"
-                ], { encoding: "utf8" });
-            } catch (error) {
-                if (!handle.closed) {
-                    throw error;
-                }
+    const cierreExistente = await observarCierreRunner(handle, 0);
+    if (cierreExistente !== timeoutSymbol) {
+        return cierreExistente;
+    }
+
+    const pid = handle.child.pid;
+    if (pid === undefined) {
+        throw new Error("No se pudo terminar el árbol del runner porque no tiene PID.");
+    }
+
+    if (process.platform === "win32") {
+        try {
+            await execFileAsync("taskkill", [
+                "/PID",
+                String(pid),
+                "/T",
+                "/F"
+            ], {
+                encoding: "utf8",
+                timeout: deadlineTaskkillMs,
+                killSignal: "SIGKILL"
+            });
+        } catch (error) {
+            if (!handle.closed) {
+                throw error;
             }
-        } else {
-            try {
-                process.kill(-handle.child.pid, "SIGTERM");
-            } catch (error) {
-                if (!handle.closed) {
-                    throw error;
-                }
-            }
+        }
+
+        const cierre = await observarCierreRunner(handle, deadlineTaskkillMs);
+        if (cierre !== timeoutSymbol) {
+            return cierre;
+        }
+
+        throw new Error(
+            `Timeout esperando close del árbol del runner después de taskkill (${deadlineTaskkillMs} ms).`
+        );
+    }
+
+    try {
+        process.kill(-pid, "SIGTERM");
+    } catch (error) {
+        if (!handle.closed) {
+            throw error;
         }
     }
 
-    return handle.completion;
+    const cierreTrasSigterm = await observarCierreRunner(handle, graciaSigtermMs);
+    if (cierreTrasSigterm !== timeoutSymbol) {
+        return cierreTrasSigterm;
+    }
+
+    try {
+        process.kill(-pid, "SIGKILL");
+    } catch (error) {
+        if (!handle.closed) {
+            throw error;
+        }
+    }
+
+    const cierreTrasSigkill = await observarCierreRunner(handle, deadlineSigkillMs);
+    if (cierreTrasSigkill !== timeoutSymbol) {
+        return cierreTrasSigkill;
+    }
+
+    throw new Error(
+        `Timeout esperando close del árbol del runner después de SIGKILL (${deadlineSigkillMs} ms).`
+    );
 }
 
 async function esperarRunner(handle: RunnerHandle, timeoutMs: number): Promise<RunnerResult> {
-    const timeout = Symbol("timeout");
-    let timer: NodeJS.Timeout | undefined;
-    const observado = await new Promise<RunnerResult | typeof timeout>((resolve, reject) => {
-        timer = setTimeout(() => resolve(timeout), timeoutMs);
-        handle.completion.then(resolve, reject);
-    });
+    const observado = await observarCierreRunner(handle, timeoutMs);
 
-    if (timer) {
-        clearTimeout(timer);
-    }
-    if (observado !== timeout) {
+    if (observado !== timeoutSymbol) {
         return observado;
     }
 
@@ -257,16 +373,17 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
                     iniciarRunner({ runId, runnerId: "success-a", mode: "success", syncDir }),
                     iniciarRunner({ runId, runnerId: "success-b", mode: "success", syncDir })
                 ];
-                const runtimePromises = handles.map(async (handle) => {
-                    const runtime = await obtenerRuntime(handle);
+                const runtimes = await Promise.all(handles.map(async (handle) => {
+                    const runtime = await obtenerRuntime(handle, deadlineRuntimeMs);
                     proyectosCreados.add(runtime.projectName);
                     return runtime;
-                });
-                const results = await Promise.all(handles.map((handle) => handle.completion));
+                }));
+                const results = await Promise.all(
+                    handles.map((handle) => esperarRunner(handle, deadlineRunnerMs))
+                );
 
                 expect(results.map((result) => result.code), results.map((result) => result.output).join("\n"))
                     .toEqual([0, 0]);
-                const runtimes = await Promise.all(runtimePromises);
                 expect(runtimes.map(({ projectName }) => projectName)).toEqual([
                     expect.stringMatching(
                         new RegExp(`^inventario-stock-integration-${runId}-[0-9a-f-]{36}$`)
@@ -298,7 +415,7 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
                     mode: "survivor",
                     syncDir
                 });
-                const survivorRuntime = await obtenerRuntime(survivorHandle);
+                const survivorRuntime = await obtenerRuntime(survivorHandle, deadlineRuntimeMs);
                 proyectosCreados.add(survivorRuntime.projectName);
                 await esperarArchivo(join(syncDir, "survivor.ready"));
                 const failingHandle = iniciarRunner({
@@ -307,9 +424,9 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
                     mode: "fail",
                     syncDir
                 });
-                const failingRuntime = await obtenerRuntime(failingHandle);
+                const failingRuntime = await obtenerRuntime(failingHandle, deadlineRuntimeMs);
                 proyectosCreados.add(failingRuntime.projectName);
-                const failingResult = await failingHandle.completion;
+                const failingResult = await esperarRunner(failingHandle, deadlineRunnerMs);
 
                 expect(failingResult.code).not.toBe(0);
                 expect(failingRuntime.projectName).not.toBe(survivorRuntime.projectName);
@@ -317,7 +434,7 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
                 expect(await listarContenedoresActivosProyecto(survivorRuntime.projectName)).not.toEqual([]);
 
                 await writeFile(join(syncDir, "release-survivor"), "release", "utf8");
-                const survivorResult = await survivorHandle.completion;
+                const survivorResult = await esperarRunner(survivorHandle, deadlineRunnerMs);
                 expect(survivorResult.code, survivorResult.output).toBe(0);
                 expect(await listarRecursosProyecto(survivorRuntime.projectName)).toEqual([]);
             } finally {
@@ -345,7 +462,7 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
             });
 
             try {
-                const runtime = await obtenerRuntime(handle);
+                const runtime = await obtenerRuntime(handle, deadlineRuntimeMs);
                 proyectosCreados.add(runtime.projectName);
                 await esperarArchivo(join(syncDir, "timeout.ready"));
 
@@ -376,9 +493,9 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
             });
 
             try {
-                const runtime = await obtenerRuntime(handle);
+                const runtime = await obtenerRuntime(handle, deadlineRuntimeMs);
                 proyectosCreados.add(runtime.projectName);
-                const result = await handle.completion;
+                const result = await esperarRunner(handle, deadlineRunnerMs);
 
                 expect(result.code).not.toBe(0);
                 expect(result.output).toContain("schema-engine-inexistente");
@@ -392,3 +509,103 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
         }, 300_000);
     }
 );
+
+describe("helpers de ciclo de vida del runner", () => {
+    it("aplica un deadline al runtime ausente y cierra el árbol antes de fallar", async () => {
+        const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1_000)"], {
+            detached: process.platform !== "win32",
+            stdio: "ignore"
+        });
+        const handle = crearHandleProcesoPrueba(child);
+        handle.runtime = new Promise(() => {});
+
+        try {
+            const observado = await observarPromesa(
+                obtenerRuntime(handle, 200).then(
+                    () => ({ kind: "resolved" as const }),
+                    (error: unknown) => ({ kind: "rejected" as const, error })
+                ),
+                3_000
+            );
+
+            expect(observado).toMatchObject({
+                kind: "rejected",
+                error: expect.objectContaining({
+                    message: "Timeout esperando el runtime del runner después de 200 ms."
+                })
+            });
+            expect(handle.closed).toBe(true);
+        } finally {
+            if (!handle.closed) {
+                await terminarArbolRunner(handle);
+            }
+        }
+    }, 15_000);
+
+    it("bufferiza un prefijo y JSON fragmentados hasta recibir una línea completa", () => {
+        let output = "";
+
+        output += "STOCK_INTE";
+        expect(leerRuntime(output)).toBeNull();
+
+        output += "GRATION_RUNTIME {\"projectName\":\"proyecto-fragmentado\"";
+        expect(leerRuntime(output)).toBeNull();
+
+        output += ",\"port\":49152}\n";
+        expect(leerRuntime(output)).toEqual({
+            projectName: "proyecto-fragmentado",
+            port: 49152
+        });
+    });
+
+    it("tolera una línea runtime inválida y continúa hasta una válida", () => {
+        const output = [
+            `${runtimePrefix}{json-invalido}`,
+            `${runtimePrefix}{\"projectName\":\"proyecto-valido\",\"port\":49153}`,
+            ""
+        ].join("\n");
+
+        expect(() => leerRuntime(output)).not.toThrow();
+        expect(leerRuntime(output)).toEqual({
+            projectName: "proyecto-valido",
+            port: 49153
+        });
+    });
+
+    it.skipIf(process.platform === "win32")(
+        "escala de SIGTERM a SIGKILL y cierra un grupo que ignora la señal inicial",
+        async () => {
+            const descendantScript = [
+                "process.on('SIGTERM', () => {});",
+                "setInterval(() => {}, 1_000);"
+            ].join("");
+            const parentScript = [
+                "const { spawn } = require('node:child_process');",
+                `spawn(process.execPath, ['-e', ${JSON.stringify(descendantScript)}], { stdio: 'ignore' });`,
+                "process.on('SIGTERM', () => {});",
+                "setInterval(() => {}, 1_000);"
+            ].join("");
+            const child = spawn(process.execPath, ["-e", parentScript], {
+                detached: true,
+                stdio: "ignore"
+            });
+            const handle = crearHandleProcesoPrueba(child);
+
+            try {
+                const observado = await observarPromesa(
+                    terminarArbolRunner(handle).then(() => "closed" as const),
+                    4_000
+                );
+
+                expect(observado).toBe("closed");
+                expect(handle.closed).toBe(true);
+            } finally {
+                if (!handle.closed && child.pid !== undefined) {
+                    process.kill(-child.pid, "SIGKILL");
+                    await observarCierreRunner(handle, deadlineSigkillMs);
+                }
+            }
+        },
+        15_000
+    );
+});
