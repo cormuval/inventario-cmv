@@ -42,11 +42,11 @@
 - Produces: `leerPuertoPublicado(output: string): number`.
 - Produces: `crearDatabaseUrlIntegracion(port: number): string`.
 
-- [ ] **Step 1: Escribir pruebas fallidas para proyectos únicos, salida IPv4/IPv6 válida, salida inválida, puerto dinámico seguro y rechazo de URL no local.**
-- [ ] **Step 2: Ejecutar las pruebas focalizadas; esperar fallos por interfaces inexistentes y configuración todavía fija.**
-- [ ] **Step 3: Implementar las interfaces mínimas, publicación efímera y healthcheck TCP explícito.**
-- [ ] **Step 4: Repetir pruebas focalizadas; esperar todas aprobadas.**
-- [ ] **Step 5: Commit `test: aislar runtime mysql de integracion`.**
+- [x] **Step 1: Escribir pruebas fallidas para proyectos únicos, salida IPv4/IPv6 válida, salida inválida, puerto dinámico seguro y rechazo de URL no local.**
+- [x] **Step 2: Ejecutar las pruebas focalizadas; esperar fallos por interfaces inexistentes y configuración todavía fija.**
+- [x] **Step 3: Implementar las interfaces mínimas, publicación efímera y healthcheck TCP explícito.**
+- [x] **Step 4: Repetir pruebas focalizadas; esperar todas aprobadas.**
+- [x] **Step 5: Commit `test: aislar runtime mysql de integracion`.**
 
 ### Task 2: Ciclo de vida concurrente y limpieza exclusiva
 
@@ -59,10 +59,10 @@
 **Interfaces:**
 - Consumes: helpers de Task 1.
 
-- [ ] **Step 1: Escribir una prueba fallida que lance dos ciclos Compose simultáneos y compruebe proyectos/puertos distintos y limpieza independiente.**
-- [ ] **Step 2: Ejecutarla; esperar colisión con el proyecto/puerto compartido actual.**
-- [ ] **Step 3: Pasar el proyecto único a cada comando Compose, descubrir el puerto antes de migrar y usarlo en `DATABASE_URL`; conservar cleanup en `finally`.**
-- [ ] **Step 4: Ejecutar dos suites simultáneas; esperar ambas aprobadas y cero recursos residuales.**
-- [ ] **Step 5: Ejecutar `npm test`, `npm run test:integration:stock`, `npx tsc --noEmit --incremental false`, `npm run build` y `git diff --check`.**
-- [ ] **Step 6: Solicitar revisión independiente y corregir hallazgos Critical/Important.**
+- [x] **Step 1: Escribir una prueba fallida que lance dos ciclos Compose simultáneos y compruebe proyectos/puertos distintos y limpieza independiente.**
+- [x] **Step 2: Ejecutarla; esperar colisión con el proyecto/puerto compartido actual.**
+- [x] **Step 3: Pasar el proyecto único a cada comando Compose, descubrir el puerto antes de migrar y usarlo en `DATABASE_URL`; conservar cleanup en `finally`.**
+- [x] **Step 4: Ejecutar dos suites simultáneas; esperar ambas aprobadas y cero recursos residuales.**
+- [x] **Step 5: Ejecutar `npm test`, `npm run test:integration:stock`, `npx tsc --noEmit --incremental false`, `npm run build` y `git diff --check`.**
+- [x] **Step 6: Solicitar revisión independiente y corregir hallazgos Critical/Important.**
 - [ ] **Step 7: Commit final y subir `Actualizacion_Entrada_Stock` al PR #42.**
