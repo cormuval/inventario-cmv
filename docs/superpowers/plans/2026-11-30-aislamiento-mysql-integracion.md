@@ -65,4 +65,4 @@
 - [x] **Step 4: Ejecutar dos suites simultáneas; esperar ambas aprobadas y cero recursos residuales.**
 - [x] **Step 5: Ejecutar `npm test`, `npm run test:integration:stock`, `npx tsc --noEmit --incremental false`, `npm run build` y `git diff --check`.**
 - [x] **Step 6: Solicitar revisión independiente y corregir hallazgos Critical/Important.**
-- [ ] **Step 7: Commit final y subir `Actualizacion_Entrada_Stock` al PR #42.**
+- [x] **Step 7: Commit final y subir `Actualizacion_Entrada_Stock` al PR #42.**
