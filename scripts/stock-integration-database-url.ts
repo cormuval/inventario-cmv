@@ -1,6 +1,3 @@
-export const DATABASE_URL_INTEGRACION_POR_DEFECTO =
-    "mysql://inventario_integration:inventario_integration@127.0.0.1:3309/inventario_integration";
-
 const ERROR_PUERTO = "El puerto publicado de MySQL debe ser un entero entre 1 y 65535.";
 const ERROR_DESTINO =
     "DATABASE_URL_INTEGRATION debe apuntar exactamente a MySQL de integración en 127.0.0.1, sin parámetros ni fragmento.";
