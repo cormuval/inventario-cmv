@@ -63,6 +63,7 @@ async function main(): Promise<void> {
     const baseEnv = { ...process.env };
     const testFile = seleccionarTestFileIntegracion(baseEnv);
     const projectName = crearProyectoRunnerIntegracion(baseEnv);
+    console.log(`STOCK_INTEGRATION_PROJECT ${JSON.stringify({ projectName })}`);
     let primaryError: unknown;
 
     try {
@@ -71,7 +72,7 @@ async function main(): Promise<void> {
             "-d",
             "--wait",
             "--wait-timeout",
-            "120"
+            "35"
         ]), baseEnv);
         const portOutput = await run("docker", crearArgumentosCompose(projectName, [
             "port",

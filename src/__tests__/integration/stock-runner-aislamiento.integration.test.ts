@@ -8,13 +8,18 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 
 const execFileAsync = promisify(execFile);
+const projectPrefix = "STOCK_INTEGRATION_PROJECT ";
 const runtimePrefix = "STOCK_INTEGRATION_RUNTIME ";
 const proyectosCreados = new Set<string>();
-const deadlineRuntimeMs = 120_000;
-const deadlineRunnerMs = 180_000;
+const timeoutVitestMs = 300_000;
+const deadlineProjectMs = 5_000;
+const deadlineRuntimeMs = 50_000;
+const deadlineRunnerMs = 45_000;
+const deadlineArchivoMs = 10_000;
 const graciaSigtermMs = 1_000;
 const deadlineSigkillMs = 5_000;
 const deadlineTaskkillMs = 10_000;
+const deadlineCleanupMs = 15_000;
 const timeoutSymbol = Symbol("timeout");
 
 interface RunnerResult {
@@ -28,9 +33,14 @@ interface RuntimeInfo {
     port: number;
 }
 
+interface ProjectInfo {
+    projectName: string;
+}
+
 interface RunnerHandle {
     child: ChildProcess;
     completion: Promise<RunnerResult>;
+    project: Promise<ProjectInfo | null>;
     runtime: Promise<RuntimeInfo | null>;
     closed: boolean;
 }
@@ -68,37 +78,44 @@ function iniciarRunner(input: {
         stdio: ["ignore", "pipe", "pipe"]
     });
     let output = "";
+    let projectSettled = false;
     let runtimeSettled = false;
+    let resolveProject!: (project: ProjectInfo | null) => void;
     let resolveRuntime!: (runtime: RuntimeInfo | null) => void;
+    const project = new Promise<ProjectInfo | null>((resolve) => {
+        resolveProject = resolve;
+    });
     const runtime = new Promise<RuntimeInfo | null>((resolve) => {
         resolveRuntime = resolve;
     });
     const handle: RunnerHandle = {
         child,
         completion: Promise.resolve({ code: null, signal: null, output: "" }),
+        project,
         runtime,
         closed: false
     };
 
-    let runtimeBuffer = "";
-    const capturarRuntime = (chunk: Buffer): void => {
-        if (runtimeSettled) {
-            return;
-        }
-
-        runtimeBuffer += chunk.toString();
+    let metadataBuffer = "";
+    const capturarMetadatos = (chunk: Buffer): void => {
+        metadataBuffer += chunk.toString();
         const ultimoSalto = Math.max(
-            runtimeBuffer.lastIndexOf("\n"),
-            runtimeBuffer.lastIndexOf("\r")
+            metadataBuffer.lastIndexOf("\n"),
+            metadataBuffer.lastIndexOf("\r")
         );
         if (ultimoSalto === -1) {
             return;
         }
 
-        const lineasCompletas = runtimeBuffer.slice(0, ultimoSalto + 1);
-        runtimeBuffer = runtimeBuffer.slice(ultimoSalto + 1);
+        const lineasCompletas = metadataBuffer.slice(0, ultimoSalto + 1);
+        metadataBuffer = metadataBuffer.slice(ultimoSalto + 1);
+        const projectInfo = leerProyecto(lineasCompletas);
+        if (!projectSettled && projectInfo) {
+            projectSettled = true;
+            resolveProject(projectInfo);
+        }
         const runtimeInfo = leerRuntime(lineasCompletas);
-        if (runtimeInfo) {
+        if (!runtimeSettled && runtimeInfo) {
             runtimeSettled = true;
             resolveRuntime(runtimeInfo);
         }
@@ -106,7 +123,7 @@ function iniciarRunner(input: {
 
     child.stdout.on("data", (chunk: Buffer) => {
         output += chunk.toString();
-        capturarRuntime(chunk);
+        capturarMetadatos(chunk);
     });
     child.stderr.on("data", (chunk: Buffer) => {
         output += chunk.toString();
@@ -114,6 +131,10 @@ function iniciarRunner(input: {
 
     handle.completion = new Promise((resolve, reject) => {
         child.once("error", (error) => {
+            if (!projectSettled) {
+                projectSettled = true;
+                resolveProject(null);
+            }
             if (!runtimeSettled) {
                 runtimeSettled = true;
                 resolveRuntime(null);
@@ -122,6 +143,10 @@ function iniciarRunner(input: {
         });
         child.once("close", (code, signal) => {
             handle.closed = true;
+            if (!projectSettled) {
+                projectSettled = true;
+                resolveProject(null);
+            }
             if (!runtimeSettled) {
                 runtimeSettled = true;
                 resolveRuntime(null);
@@ -131,6 +156,26 @@ function iniciarRunner(input: {
     });
 
     return handle;
+}
+
+async function obtenerProyecto(handle: RunnerHandle, timeoutMs: number): Promise<ProjectInfo> {
+    const observado = await observarPromesa(handle.project, timeoutMs);
+
+    if (observado === timeoutSymbol) {
+        await terminarArbolRunner(handle);
+        throw new Error(`Timeout esperando la propiedad del proyecto después de ${timeoutMs} ms.`);
+    }
+    if (observado === null) {
+        throw new Error("El runner terminó sin publicar la propiedad del proyecto.");
+    }
+
+    return observado;
+}
+
+async function registrarProyecto(handle: RunnerHandle): Promise<ProjectInfo> {
+    const project = await obtenerProyecto(handle, deadlineProjectMs);
+    proyectosCreados.add(project.projectName);
+    return project;
 }
 
 async function obtenerRuntime(
@@ -178,10 +223,33 @@ function leerRuntime(output: string): RuntimeInfo | null {
     return null;
 }
 
+function leerProyecto(output: string): ProjectInfo | null {
+    const lineas = output.split(/\r?\n/);
+    lineas.pop();
+
+    for (const line of lineas) {
+        if (!line.startsWith(projectPrefix)) {
+            continue;
+        }
+
+        try {
+            const project = JSON.parse(line.slice(projectPrefix.length)) as Partial<ProjectInfo>;
+            if (typeof project.projectName === "string" && project.projectName.length > 0) {
+                return project as ProjectInfo;
+            }
+        } catch {
+            continue;
+        }
+    }
+
+    return null;
+}
+
 function crearHandleProcesoPrueba(child: ChildProcess): RunnerHandle {
     const handle: RunnerHandle = {
         child,
         completion: Promise.resolve({ code: null, signal: null, output: "" }),
+        project: Promise.resolve(null),
         runtime: Promise.resolve(null),
         closed: false
     };
@@ -197,7 +265,7 @@ function crearHandleProcesoPrueba(child: ChildProcess): RunnerHandle {
     return handle;
 }
 
-async function esperarArchivo(path: string, timeoutMs = 120_000): Promise<void> {
+async function esperarArchivo(path: string, timeoutMs = deadlineArchivoMs): Promise<void> {
     const inicio = Date.now();
 
     while (Date.now() - inicio < timeoutMs) {
@@ -332,6 +400,55 @@ async function listarRecursosProyecto(projectName: string): Promise<string[]> {
     return salidas.filter(Boolean);
 }
 
+async function listarProyectosConPrefijo(prefix: string): Promise<string[]> {
+    const comandos = [
+        ["ps", "-a", "--filter", "label=com.docker.compose.project", "--format", "{{.Label \"com.docker.compose.project\"}}"],
+        ["network", "ls", "--filter", "label=com.docker.compose.project", "--format", "{{.Label \"com.docker.compose.project\"}}"],
+        ["volume", "ls", "--filter", "label=com.docker.compose.project", "--format", "{{.Label \"com.docker.compose.project\"}}"]
+    ] as const;
+    const proyectos = new Set<string>();
+
+    for (const args of comandos) {
+        const { stdout } = await execFileAsync("docker", args, { encoding: "utf8" });
+        stdout.split(/\r?\n/)
+            .filter((projectName) => projectName.startsWith(prefix))
+            .forEach((projectName) => proyectos.add(projectName));
+    }
+
+    return [...proyectos];
+}
+
+async function esperarRecursosProyecto(projectName: string, timeoutMs: number): Promise<void> {
+    const inicio = Date.now();
+
+    while (Date.now() - inicio < timeoutMs) {
+        if ((await listarRecursosProyecto(projectName)).length > 0) {
+            return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+
+    throw new Error(`Timeout esperando recursos del proyecto ${projectName}.`);
+}
+
+async function esperarProcesoTerminado(pid: number, timeoutMs: number): Promise<void> {
+    const inicio = Date.now();
+
+    while (Date.now() - inicio < timeoutMs) {
+        try {
+            process.kill(pid, 0);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ESRCH") {
+                return;
+            }
+            throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+
+    throw new Error(`El proceso descendiente ${pid} siguió activo tras SIGKILL.`);
+}
+
 async function listarContenedoresActivosProyecto(projectName: string): Promise<string[]> {
     const { stdout } = await execFileAsync("docker", [
         "ps",
@@ -353,7 +470,11 @@ async function limpiarProyecto(projectName: string): Promise<void> {
         "down",
         "-v",
         "--remove-orphans"
-    ], { encoding: "utf8" });
+    ], {
+        encoding: "utf8",
+        timeout: deadlineCleanupMs,
+        killSignal: "SIGKILL"
+    });
 }
 
 afterEach(async () => {
@@ -364,6 +485,39 @@ afterEach(async () => {
 describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
     "aislamiento del runner MySQL de integración",
     () => {
+        it("publica la propiedad antes del puerto y permite cleanup si up queda interrumpido", async () => {
+            const syncDir = await mkdtemp(join(tmpdir(), "stock-runner-up-timeout-"));
+            const runId = `up-timeout-${randomUUID()}`;
+            const projectNamePrefix = `inventario-stock-integration-${runId}-`;
+            const handle = iniciarRunner({
+                runId,
+                runnerId: "up-timeout",
+                mode: "timeout",
+                syncDir
+            });
+
+            try {
+                const project = await obtenerProyecto(handle, deadlineProjectMs);
+                proyectosCreados.add(project.projectName);
+                expect(project.projectName).toMatch(new RegExp(`^${projectNamePrefix}[0-9a-f-]{36}$`));
+                await esperarRecursosProyecto(project.projectName, 30_000);
+                expect(await observarPromesa(handle.runtime, 0)).toBe(timeoutSymbol);
+
+                await expect(esperarRunner(handle, 100)).rejects.toThrow(
+                    "Timeout esperando el cierre del runner después de 100 ms."
+                );
+                await limpiarProyecto(project.projectName);
+                expect(await listarRecursosProyecto(project.projectName)).toEqual([]);
+            } finally {
+                if (!handle.closed) {
+                    await terminarArbolRunner(handle);
+                }
+                const fallbackProjects = await listarProyectosConPrefijo(projectNamePrefix);
+                await Promise.allSettled(fallbackProjects.map(limpiarProyecto));
+                await rm(syncDir, { recursive: true, force: true });
+            }
+        }, timeoutVitestMs);
+
         it("ejecuta dos ciclos simultáneos con proyectos y puertos distintos y sin residuos", async () => {
             const syncDir = await mkdtemp(join(tmpdir(), "stock-runner-success-"));
             const runId = `success-repetido-${randomUUID()}`;
@@ -373,9 +527,9 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
                     iniciarRunner({ runId, runnerId: "success-a", mode: "success", syncDir }),
                     iniciarRunner({ runId, runnerId: "success-b", mode: "success", syncDir })
                 ];
+                const projects = await Promise.all(handles.map(registrarProyecto));
                 const runtimes = await Promise.all(handles.map(async (handle) => {
                     const runtime = await obtenerRuntime(handle, deadlineRuntimeMs);
-                    proyectosCreados.add(runtime.projectName);
                     return runtime;
                 }));
                 const results = await Promise.all(
@@ -394,13 +548,16 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
                 ]);
                 expect(runtimes[0].projectName).not.toBe(runtimes[1].projectName);
                 expect(runtimes[0].port).not.toBe(runtimes[1].port);
+                expect(runtimes.map(({ projectName }) => projectName)).toEqual(
+                    projects.map(({ projectName }) => projectName)
+                );
                 expect(await Promise.all(
                     runtimes.map(({ projectName }) => listarRecursosProyecto(projectName))
                 )).toEqual([[], []]);
             } finally {
                 await rm(syncDir, { recursive: true, force: true });
             }
-        }, 300_000);
+        }, timeoutVitestMs);
 
         it("un fallo limpia solo su proyecto y deja activo el ciclo concurrente", async () => {
             const syncDir = await mkdtemp(join(tmpdir(), "stock-runner-failure-"));
@@ -415,8 +572,9 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
                     mode: "survivor",
                     syncDir
                 });
+                const survivorProject = await registrarProyecto(survivorHandle);
                 const survivorRuntime = await obtenerRuntime(survivorHandle, deadlineRuntimeMs);
-                proyectosCreados.add(survivorRuntime.projectName);
+                expect(survivorRuntime.projectName).toBe(survivorProject.projectName);
                 await esperarArchivo(join(syncDir, "survivor.ready"));
                 const failingHandle = iniciarRunner({
                     runId: failingRunId,
@@ -424,8 +582,9 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
                     mode: "fail",
                     syncDir
                 });
+                const failingProject = await registrarProyecto(failingHandle);
                 const failingRuntime = await obtenerRuntime(failingHandle, deadlineRuntimeMs);
-                proyectosCreados.add(failingRuntime.projectName);
+                expect(failingRuntime.projectName).toBe(failingProject.projectName);
                 const failingResult = await esperarRunner(failingHandle, deadlineRunnerMs);
 
                 expect(failingResult.code).not.toBe(0);
@@ -450,7 +609,7 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
                 }
                 await rm(syncDir, { recursive: true, force: true });
             }
-        }, 300_000);
+        }, timeoutVitestMs);
 
         it("un timeout termina el árbol del runner y espera close antes del cleanup", async () => {
             const syncDir = await mkdtemp(join(tmpdir(), "stock-runner-timeout-"));
@@ -462,8 +621,9 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
             });
 
             try {
+                const project = await registrarProyecto(handle);
                 const runtime = await obtenerRuntime(handle, deadlineRuntimeMs);
-                proyectosCreados.add(runtime.projectName);
+                expect(runtime.projectName).toBe(project.projectName);
                 await esperarArchivo(join(syncDir, "timeout.ready"));
 
                 await expect(esperarRunner(handle, 500)).rejects.toThrow(
@@ -478,7 +638,7 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
                 }
                 await rm(syncDir, { recursive: true, force: true });
             }
-        }, 300_000);
+        }, timeoutVitestMs);
 
         it("un fallo directo de migrate deploy limpia el proyecto antes de ejecutar Vitest", async () => {
             const syncDir = await mkdtemp(join(tmpdir(), "stock-runner-migrate-failure-"));
@@ -493,8 +653,9 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
             });
 
             try {
+                const project = await registrarProyecto(handle);
                 const runtime = await obtenerRuntime(handle, deadlineRuntimeMs);
-                proyectosCreados.add(runtime.projectName);
+                expect(runtime.projectName).toBe(project.projectName);
                 const result = await esperarRunner(handle, deadlineRunnerMs);
 
                 expect(result.code).not.toBe(0);
@@ -506,11 +667,22 @@ describe.skipIf(process.env.STOCK_INTEGRATION_TESTS === "1")(
                 }
                 await rm(syncDir, { recursive: true, force: true });
             }
-        }, 300_000);
+        }, timeoutVitestMs);
     }
 );
 
 describe("helpers de ciclo de vida del runner", () => {
+    it("reserva al menos 45 segundos de margen dentro del timeout de Vitest", () => {
+        const peorCasoMs = (deadlineProjectMs * 2)
+            + (deadlineRuntimeMs * 2)
+            + deadlineArchivoMs
+            + (deadlineRunnerMs * 2)
+            + Math.max(deadlineTaskkillMs * 2, graciaSigtermMs + deadlineSigkillMs)
+            + deadlineCleanupMs;
+
+        expect(timeoutVitestMs - peorCasoMs).toBeGreaterThanOrEqual(45_000);
+    });
+
     it("aplica un deadline al runtime ausente y cierra el árbol antes de fallar", async () => {
         const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1_000)"], {
             detached: process.platform !== "win32",
@@ -577,28 +749,53 @@ describe("helpers de ciclo de vida del runner", () => {
         async () => {
             const descendantScript = [
                 "process.on('SIGTERM', () => {});",
+                "process.stdout.write('descendant-ready\\n');",
                 "setInterval(() => {}, 1_000);"
             ].join("");
             const parentScript = [
                 "const { spawn } = require('node:child_process');",
-                `spawn(process.execPath, ['-e', ${JSON.stringify(descendantScript)}], { stdio: 'ignore' });`,
                 "process.on('SIGTERM', () => {});",
+                `const descendant = spawn(process.execPath, ['-e', ${JSON.stringify(descendantScript)}], { stdio: ['ignore', 'pipe', 'ignore'] });`,
+                "let ready = '';",
+                "descendant.stdout.on('data', (chunk) => {",
+                "ready += chunk.toString();",
+                "if (ready.includes('descendant-ready\\n')) {",
+                "process.stdout.write(`tree-ready ${JSON.stringify({ descendantPid: descendant.pid })}\\n`);",
+                "}",
+                "});",
                 "setInterval(() => {}, 1_000);"
             ].join("");
             const child = spawn(process.execPath, ["-e", parentScript], {
                 detached: true,
-                stdio: "ignore"
+                stdio: ["ignore", "pipe", "ignore"]
             });
             const handle = crearHandleProcesoPrueba(child);
+            let readyBuffer = "";
+            const treeReady = new Promise<number>((resolve) => {
+                child.stdout?.on("data", (chunk: Buffer) => {
+                    readyBuffer += chunk.toString();
+                    const line = readyBuffer.split(/\r?\n/)
+                        .find((candidate) => candidate.startsWith("tree-ready "));
+                    if (line) {
+                        const payload = JSON.parse(line.slice("tree-ready ".length)) as {
+                            descendantPid: number;
+                        };
+                        resolve(payload.descendantPid);
+                    }
+                });
+            });
 
             try {
-                const observado = await observarPromesa(
-                    terminarArbolRunner(handle).then(() => "closed" as const),
-                    4_000
-                );
+                const descendantPid = await observarPromesa(treeReady, 5_000);
+                expect(descendantPid).not.toBe(timeoutSymbol);
+                if (descendantPid === timeoutSymbol) {
+                    throw new Error("No se recibió el handshake del árbol Unix.");
+                }
+                const result = await terminarArbolRunner(handle);
 
-                expect(observado).toBe("closed");
+                expect(result.signal).toBe("SIGKILL");
                 expect(handle.closed).toBe(true);
+                await esperarProcesoTerminado(descendantPid, deadlineSigkillMs);
             } finally {
                 if (!handle.closed && child.pid !== undefined) {
                     process.kill(-child.pid, "SIGKILL");
