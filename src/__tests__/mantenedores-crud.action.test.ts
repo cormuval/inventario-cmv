@@ -95,6 +95,7 @@ describe("Mantenedores CRUD - Server Actions", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.mocked(authLib.requireSessionUser).mockResolvedValue(adminUser);
+        vi.mocked(prisma.centro.findUnique).mockResolvedValue({ estado: true } as never);
     });
 
     describe("Centro CRUD", () => {
@@ -278,6 +279,39 @@ describe("Mantenedores CRUD - Server Actions", () => {
                     entidadId: "b-nueva"
                 })
             );
+        });
+
+        it("crearBodega: rechaza un centro inexistente", async () => {
+            vi.mocked(prisma.centro.findUnique).mockResolvedValue(null);
+
+            const fd = new FormData();
+            fd.set("nombre", "Bodega Vacunatorio");
+            fd.set("centroId", "c-inexistente");
+            fd.set("tipo", "CLINICA");
+            fd.set("estado", "on");
+
+            const res = await crearBodega(initialActionState, fd);
+
+            expect(res).toEqual({ ok: false, message: "El centro de salud no existe." });
+            expect(prisma.bodega.create).not.toHaveBeenCalled();
+        });
+
+        it("crearBodega: rechaza un centro inactivo", async () => {
+            vi.mocked(prisma.centro.findUnique).mockResolvedValue({ estado: false } as never);
+
+            const fd = new FormData();
+            fd.set("nombre", "Bodega Vacunatorio");
+            fd.set("centroId", "c-1");
+            fd.set("tipo", "CLINICA");
+            fd.set("estado", "on");
+
+            const res = await crearBodega(initialActionState, fd);
+
+            expect(res).toEqual({
+                ok: false,
+                message: "No se puede crear ni activar una bodega mientras el centro de salud esté inactivo."
+            });
+            expect(prisma.bodega.create).not.toHaveBeenCalled();
         });
 
         it("editarBodega: acepta reclasificar una bodega sin stock positivo", async () => {
@@ -591,6 +625,80 @@ describe("Mantenedores CRUD - Server Actions", () => {
             });
         });
 
+        it("editarBodega: rechaza trasladar la bodega a otro centro", async () => {
+            vi.mocked(prisma.bodega.findUnique).mockResolvedValue({
+                id: "b-1",
+                nombre: "Bodega Cerrada",
+                centroId: "c-1",
+                tipo: "CLINICA",
+                estado: false
+            } as never);
+
+            const fd = new FormData();
+            fd.set("id", "b-1");
+            fd.set("nombre", "Bodega Cerrada");
+            fd.set("centroId", "c-2");
+            fd.set("tipo", "CLINICA");
+
+            const res = await editarBodega(initialActionState, fd);
+
+            expect(res).toEqual({
+                ok: false,
+                message: "No se puede cambiar una bodega a otro centro de salud."
+            });
+            expect(prisma.$transaction).not.toHaveBeenCalled();
+            expect(prisma.bodega.update).not.toHaveBeenCalled();
+        });
+
+        it("editarBodega: rechaza activar una bodega si el centro está inactivo", async () => {
+            vi.mocked(prisma.bodega.findUnique).mockResolvedValue({
+                id: "b-1",
+                nombre: "Bodega Cerrada",
+                centroId: "c-1",
+                tipo: "CLINICA",
+                estado: false
+            } as never);
+            vi.mocked(prisma.centro.findUnique).mockResolvedValue({ estado: false } as never);
+
+            const fd = new FormData();
+            fd.set("id", "b-1");
+            fd.set("nombre", "Bodega Cerrada");
+            fd.set("centroId", "c-1");
+            fd.set("tipo", "CLINICA");
+            fd.set("estado", "true");
+
+            const res = await editarBodega(initialActionState, fd);
+
+            expect(res.ok).toBe(false);
+            expect(res.message).toContain("centro de salud esté inactivo");
+            expect(prisma.bodega.update).not.toHaveBeenCalled();
+        });
+
+        it("editarBodega: permite mantener inactiva una bodega de un centro inactivo", async () => {
+            vi.mocked(prisma.bodega.findUnique).mockResolvedValue({
+                id: "b-1",
+                nombre: "Bodega Cerrada",
+                centroId: "c-1",
+                tipo: "CLINICA",
+                estado: false
+            } as never);
+            vi.mocked(prisma.bodega.update).mockResolvedValue({ id: "b-1" } as never);
+            vi.mocked(bloquearBodegasPorId).mockResolvedValue(new Map([
+                ["b-1", { centroId: "c-1", tipo: "CLINICA", estado: false }]
+            ]));
+
+            const fd = new FormData();
+            fd.set("id", "b-1");
+            fd.set("nombre", "Bodega Cerrada Renombrada");
+            fd.set("centroId", "c-1");
+            fd.set("tipo", "CLINICA");
+
+            const res = await editarBodega(initialActionState, fd);
+
+            expect(res.ok).toBe(true);
+            expect(prisma.centro.findUnique).not.toHaveBeenCalled();
+        });
+
         it("crearBodega: rechaza un tipo de bodega desconocido", async () => {
             const fd = new FormData();
             fd.set("nombre", "Bodega Inválida");
@@ -650,6 +758,26 @@ describe("Mantenedores CRUD - Server Actions", () => {
                 where: { id: "b-1" },
                 data: { estado: false }
             });
+        });
+
+        it("toggleEstadoBodega: rechaza activar una bodega si el centro está inactivo", async () => {
+            vi.mocked(prisma.bodega.findUnique).mockResolvedValue({
+                id: "b-1",
+                nombre: "Bodega Cerrada",
+                centroId: "c-1",
+                estado: false
+            } as never);
+            vi.mocked(prisma.centro.findUnique).mockResolvedValue({ estado: false } as never);
+
+            const fd = new FormData();
+            fd.set("id", "b-1");
+            fd.set("estado", "true");
+
+            const res = await toggleEstadoBodega(initialActionState, fd);
+
+            expect(res.ok).toBe(false);
+            expect(res.message).toContain("centro de salud esté inactivo");
+            expect(prisma.bodega.update).not.toHaveBeenCalled();
         });
     });
 

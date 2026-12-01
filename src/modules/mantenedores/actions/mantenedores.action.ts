@@ -231,6 +231,7 @@ export async function crearBodega(prevState: ActionState, formData: FormData): P
             tipo: formData.get("tipo"),
             estado: formData.get("estado") === "on" || formData.get("estado") === "true"
         });
+        await validarCentroActivo(parsed.centroId);
         const bodega = await prisma.bodega.create({ data: parsed });
         await AuditLogger.log({
             usuarioId,
@@ -266,6 +267,14 @@ export async function editarBodega(prevState: ActionState, formData: FormData): 
         });
         if (!previo) {
             return { ok: false, message: "Bodega no encontrada." };
+        }
+
+        if (parsed.centroId !== previo.centroId) {
+            return { ok: false, message: "No se puede cambiar una bodega a otro centro de salud." };
+        }
+
+        if (parsed.estado) {
+            await validarCentroActivo(previo.centroId);
         }
 
         // Regla R-03: Bloqueo preventivo al desactivar bodega con stock disponible positivo
@@ -347,6 +356,10 @@ export async function toggleEstadoBodega(prevState: ActionState, formData: FormD
         });
         if (!previo) {
             return { ok: false, message: "Bodega no encontrada." };
+        }
+
+        if (nuevoEstado) {
+            await validarCentroActivo(previo.centroId);
         }
 
         // Regla R-03: Bloqueo preventivo al desactivar bodega
@@ -527,6 +540,20 @@ async function validarBodegasDelCentro(bodegaIds: string[], centroId: string): P
         throw new Error("Una o más bodegas no están activas o no pertenecen al centro seleccionado.");
     }
     return unicas;
+}
+
+async function validarCentroActivo(centroId: string): Promise<void> {
+    const centro = await prisma.centro.findUnique({
+        where: { id: centroId },
+        select: { estado: true }
+    });
+
+    if (!centro) {
+        throw new Error("El centro de salud no existe.");
+    }
+    if (!centro.estado) {
+        throw new Error("No se puede crear ni activar una bodega mientras el centro de salud esté inactivo.");
+    }
 }
 
 /** Mensaje por entidad cuando Prisma rechaza un valor duplicado (restriccion unica, codigo P2002). */
