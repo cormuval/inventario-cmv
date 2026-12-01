@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // lib
 import * as authLib from "@/shared/lib/auth";
+import { bloquearYValidarAcreditaciones } from "@/shared/lib/compatibilidad-stock-transaccional";
 import { prisma } from "@/shared/lib/prisma";
 
 // utils
@@ -35,6 +36,11 @@ vi.mock("@/shared/lib/inventario-alcance", () => ({
 
 vi.mock("@/shared/lib/logger", () => ({ AuditLogger: { log: vi.fn() } }));
 
+vi.mock("@/shared/lib/compatibilidad-stock-transaccional", async (importOriginal) => ({
+    ...await importOriginal<typeof import("@/shared/lib/compatibilidad-stock-transaccional")>(),
+    bloquearYValidarAcreditaciones: vi.fn()
+}));
+
 vi.mock("@/modules/orden-salida/utils/notificar-prestamo", () => ({
     notificarPrestamoEnviado: vi.fn().mockResolvedValue(undefined)
 }));
@@ -48,6 +54,7 @@ vi.mock("@/shared/lib/prisma", () => ({
         encargadosBodega: { findMany: vi.fn() },
         ordenSalida: { create: vi.fn() },
         ordenSalidaDetalle: { create: vi.fn() },
+        producto: { findMany: vi.fn() },
         stock: { findUnique: vi.fn(), update: vi.fn() }
     }
 }));
@@ -58,7 +65,7 @@ describe("Validación de Destinos y Bodega Destino en Órdenes de Salida", () =>
     const centroOrigen = { id: "centro-1", nombre: "CESFAM Barón", estado: true };
     const centroDestino = { id: "centro-2", nombre: "CESFAM Playa Ancha", estado: true };
     const bodegaOrigen = { id: "b1", nombre: "Bodega Barón", centroId: "centro-1", estado: true };
-    const bodegaDestino = { id: "b2", nombre: "Bodega Playa Ancha", centroId: "centro-2", estado: true };
+    const bodegaDestino = { id: "b2", nombre: "Bodega Playa Ancha", centroId: "centro-2", estado: true, tipo: "CLINICA" };
 
     beforeEach(() => {
         vi.clearAllMocks();
@@ -74,6 +81,8 @@ describe("Validación de Destinos y Bodega Destino en Órdenes de Salida", () =>
         vi.mocked(prisma.centro.findFirst).mockResolvedValue(centroOrigen as never);
         vi.mocked(prisma.bodega.findFirst).mockResolvedValue(bodegaOrigen as never);
         vi.mocked(prisma.encargadosBodega.findMany).mockResolvedValue([]);
+        vi.mocked(prisma.producto.findMany).mockResolvedValue([{ id: 1, linea: "CLINICO" }] as never);
+        vi.mocked(bloquearYValidarAcreditaciones).mockResolvedValue(new Map());
     });
 
     describe("Consumo Interno — Validación contra tabla Unidad", () => {
@@ -133,6 +142,48 @@ describe("Validación de Destinos y Bodega Destino en Órdenes de Salida", () =>
 
             expect(res.ok).toBe(true);
             expect(res.id).toBe("ord-1");
+            expect(bloquearYValidarAcreditaciones).toHaveBeenCalledWith(
+                expect.anything(),
+                [{ bodegaId: "b1", productoIds: [] }],
+                expect.objectContaining({ validarBodegasBloqueadas: expect.any(Function) })
+            );
+        });
+
+        it("rechaza Consumo Interno si la bodega origen cambia de centro antes del lock", async () => {
+            vi.mocked(prisma.unidad.findFirst).mockResolvedValue({
+                id: "u-1",
+                descripcion: "Box Médico / Consulta Médica"
+            } as never);
+            const stockMock = {
+                id: "stk-1",
+                bodegaId: "b1",
+                productoId: 1,
+                lote: "LOT-1",
+                cantidadDisponible: 10,
+                fechaCaducidad: new Date("2027-12-31")
+            };
+            const tx = {
+                ordenSalida: { create: vi.fn() },
+                ordenSalidaDetalle: { create: vi.fn() },
+                stock: { findUnique: vi.fn(), update: vi.fn() }
+            };
+            vi.mocked(prisma.stock.findUnique).mockResolvedValue(stockMock as never);
+            vi.mocked(prisma.$transaction).mockImplementation((async (callback: (client: unknown) => Promise<unknown>) => callback(tx)) as never);
+            vi.mocked(bloquearYValidarAcreditaciones).mockImplementationOnce(async (_tx, _acreditaciones, opciones) => {
+                opciones?.validarBodegasBloqueadas?.(new Map([
+                    ["b1", { centroId: "centro-2", tipo: "CLINICA", estado: true }]
+                ]));
+                return new Map();
+            });
+
+            const res = await crearOrdenSalida(initialState, crearFormDataConsumo("Box Médico / Consulta Médica"));
+
+            expect(res).toMatchObject({
+                ok: false,
+                message: "La bodega seleccionada ya no pertenece al centro esperado."
+            });
+            expect(tx.ordenSalida.create).not.toHaveBeenCalled();
+            expect(tx.stock.update).not.toHaveBeenCalled();
         });
 
         it("rechaza Consumo Interno si el destino es una causal de merma", async () => {
@@ -188,6 +239,7 @@ describe("Validación de Destinos y Bodega Destino en Órdenes de Salida", () =>
 
             expect(res.message).not.toMatch(/no es válida/i);
             expect(prisma.$transaction).toHaveBeenCalled();
+            expect(bloquearYValidarAcreditaciones).not.toHaveBeenCalled();
         });
     });
 
@@ -266,8 +318,10 @@ describe("Validación de Destinos y Bodega Destino en Órdenes de Salida", () =>
 
             let createdData: unknown = null;
             vi.mocked(prisma.$transaction).mockImplementation((async (callback: (tx: unknown) => Promise<unknown>) => {
-                const tx = {
-                    ordenSalida: {
+                    const tx = {
+                        bodega: { findUnique: vi.fn().mockResolvedValue({ tipo: "CLINICA" }) },
+                        producto: { findMany: vi.fn().mockResolvedValue([{ linea: "CLINICO" }]) },
+                        ordenSalida: {
                         create: vi.fn().mockImplementation((args: { data: unknown }) => {
                             createdData = args.data;
                             return Promise.resolve({ id: "ord-prestamo-1" });

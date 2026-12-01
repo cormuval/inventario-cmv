@@ -27,6 +27,9 @@ import {
 // types
 import type { ActionState } from "@/shared/types/action-state";
 
+// utils
+import { actualizarBodegaTransaccional } from "@/modules/mantenedores/utils/bodega-transaccional";
+
 export async function listarMantenedores() {
     const user = await requireSessionUser();
     if (!puedeAdministrar(user.rol)) {
@@ -292,15 +295,17 @@ export async function editarBodega(prevState: ActionState, formData: FormData): 
             cambios.estado = { antes: previo.estado, despues: parsed.estado };
         }
 
-        await prisma.bodega.update({
-            where: { id: parsed.id },
-            data: {
-                nombre: parsed.nombre,
-                centroId: parsed.centroId,
-                tipo: parsed.tipo,
-                estado: parsed.estado
-            }
-        });
+        const datosBodega = {
+            nombre: parsed.nombre,
+            centroId: parsed.centroId,
+            tipo: parsed.tipo,
+            estado: parsed.estado
+        };
+
+        await prisma.$transaction((tx) => actualizarBodegaTransaccional(tx, {
+            id: parsed.id,
+            ...datosBodega
+        }));
 
         await AuditLogger.log({
             usuarioId: user.id,

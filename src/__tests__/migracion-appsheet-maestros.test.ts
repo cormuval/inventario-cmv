@@ -36,10 +36,25 @@ describe("reglas de maestros", () => {
             ],
             new Set(["c1"])
         );
-        expect(r.aceptados).toEqual([{ id: "b1", nombre: "Farmacia", centroId: "c1", estado: true }]);
+        expect(r.aceptados).toEqual([{ id: "b1", nombre: "Farmacia", centroId: "c1", estado: true, tipo: "CLINICA" }]);
         expect(r.rechazos.map((x) => [x.clave, x.regla])).toEqual([
             ["b2", "centro_prueba"],
             ["b3", "centro_inexistente"]
+        ]);
+    });
+
+    it("bodegas: clasifica como ASEO solo los nombres que contienen la palabra aseo", () => {
+        const r = transformarBodegas(
+            [
+                { ID_Bodega: "b1", Bodega: " Bodega de Aseo ", ID_Centro: "c1", Estado: 1 },
+                { ID_Bodega: "b2", Bodega: "Pañol clínico", ID_Centro: "c1", Estado: 1 }
+            ],
+            new Set(["c1"])
+        );
+
+        expect(r.aceptados).toEqual([
+            { id: "b1", nombre: "Bodega de Aseo", centroId: "c1", estado: true, tipo: "ASEO" },
+            { id: "b2", nombre: "Pañol clínico", centroId: "c1", estado: true, tipo: "CLINICA" }
         ]);
     });
 

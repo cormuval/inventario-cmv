@@ -167,6 +167,7 @@ export interface BodegaDestino {
     nombre: string;
     centroId: string;
     estado: boolean;
+    tipo: "ASEO" | "CLINICA";
 }
 
 export interface UnidadDestino {

@@ -22,6 +22,10 @@ vi.mock("@/auth", () => ({ auth: vi.fn() }));
 vi.mock("@/shared/lib/logger", () => ({
     AuditLogger: { log: vi.fn() }
 }));
+vi.mock("@/shared/lib/compatibilidad-stock-transaccional", async (importOriginal) => ({
+    ...await importOriginal<typeof import("@/shared/lib/compatibilidad-stock-transaccional")>(),
+    bloquearYValidarAcreditaciones: vi.fn().mockResolvedValue(new Map())
+}));
 
 vi.mock("@/shared/lib/correo", () => ({
     enviarCorreo: vi.fn()
@@ -45,6 +49,7 @@ vi.mock("@/shared/lib/prisma", () => ({
         $transaction: vi.fn(),
         centro: { findUnique: vi.fn() },
         bodega: { findUnique: vi.fn() },
+        producto: { findMany: vi.fn() },
         encargadosBodega: { findMany: vi.fn() },
         usuario: { findMany: vi.fn() },
         ordenSalida: { findUnique: vi.fn(), update: vi.fn() },
@@ -441,8 +446,10 @@ describe("Integración con crearOrdenSalida al emitir préstamos", () => {
             id: "b2",
             nombre: "Farmacia Playa Ancha",
             centroId: "centro-2",
-            estado: true
+            estado: true,
+            tipo: "CLINICA"
         } as never);
+        vi.mocked(prisma.producto.findMany).mockResolvedValue([{ id: 101, linea: "CLINICO" }] as never);
     });
 
     function crearFormDataPrestamo(correoDestino?: string): FormData {
@@ -481,6 +488,8 @@ describe("Integración con crearOrdenSalida al emitir préstamos", () => {
 
         vi.mocked(prisma.$transaction).mockImplementation(async (callback) => {
             const tx = {
+                bodega: { findUnique: vi.fn().mockResolvedValue({ tipo: "CLINICA" }) },
+                producto: { findMany: vi.fn().mockResolvedValue([{ linea: "CLINICO" }]) },
                 ordenSalida: { create: vi.fn().mockResolvedValue(ordenCreada) },
                 stock: {
                     findUnique: vi.fn().mockResolvedValue(stockActual),
@@ -551,6 +560,8 @@ describe("Integración con crearOrdenSalida al emitir préstamos", () => {
 
         vi.mocked(prisma.$transaction).mockImplementation(async (callback) => {
             const tx = {
+                bodega: { findUnique: vi.fn().mockResolvedValue({ tipo: "CLINICA" }) },
+                producto: { findMany: vi.fn().mockResolvedValue([{ linea: "CLINICO" }]) },
                 ordenSalida: { create: vi.fn().mockResolvedValue(ordenCreada) },
                 stock: {
                     findUnique: vi.fn().mockResolvedValue(stockActual),

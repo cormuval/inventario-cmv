@@ -1,0 +1,20 @@
+services:
+    mysql-integration:
+        image: mysql:8.4
+        environment:
+            MYSQL_DATABASE: inventario_integration
+            MYSQL_USER: inventario_integration
+            MYSQL_PASSWORD: inventario_integration
+            MYSQL_ROOT_PASSWORD: integration_root
+        ports:
+            - "127.0.0.1::3306"
+        healthcheck:
+            test: ["CMD", "mysqladmin", "ping", "--protocol=TCP", "-h", "127.0.0.1", "-uinventario_integration", "-pinventario_integration"]
+            interval: 2s
+            timeout: 5s
+            retries: 30
+            start_period: 10s
+        volumes:
+            - ./scripts/mysql-integration-init/001-performance-schema.sql:/docker-entrypoint-initdb.d/001-performance-schema.sql:ro
+        tmpfs:
+            - /var/lib/mysql

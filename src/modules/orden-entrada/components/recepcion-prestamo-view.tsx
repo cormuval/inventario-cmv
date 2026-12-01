@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import type { TipoBodega } from "@prisma/client";
 import { Search, PackageCheck, AlertTriangle, ArrowRight, ShieldCheck, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -20,11 +21,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/shared/components/ui
 
 // utils
 import { normalizarCodigoRecepcion } from "@/modules/orden-salida/utils/codigo-recepcion";
+import { sonProductosCompatiblesConBodega } from "@/shared/utils/compatibilidad-bodega-producto";
 
 interface BodegaOption {
     id: string;
     nombre: string;
     centroId: string;
+    tipo: TipoBodega;
 }
 
 interface RecepcionPrestamoViewProps {
@@ -46,27 +49,41 @@ export function RecepcionPrestamoView({
     // Filtrar bodegas por centroDestinoId del préstamo buscado dentro del alcance del usuario
     const bodegasFiltradas = React.useMemo(() => {
         if (!prestamo) {
-            return bodegasDisponibles;
+            return [];
         }
-        return bodegasDisponibles.filter((b) => b.centroId === prestamo.centroDestinoId);
+        return bodegasDisponibles.filter(
+            (b) =>
+                b.centroId === prestamo.centroDestinoId &&
+                sonProductosCompatiblesConBodega(b.tipo, prestamo.detalles)
+        );
     }, [bodegasDisponibles, prestamo]);
 
-    const [bodegaDestinoId, setBodegaDestinoId] = React.useState(
-        prestamo?.bodegaDestinoSugeridaId || bodegasFiltradas[0]?.id || ""
+    const hayBodegasEnCentroDestino = React.useMemo(
+        () => Boolean(prestamo && bodegasDisponibles.some((b) => b.centroId === prestamo.centroDestinoId)),
+        [bodegasDisponibles, prestamo]
     );
 
+    const [bodegaDestinoId, setBodegaDestinoId] = React.useState("");
+
     React.useEffect(() => {
-        if (bodegasFiltradas.length > 0) {
-            if (
-                prestamo?.bodegaDestinoSugeridaId &&
-                bodegasFiltradas.some((b) => b.id === prestamo.bodegaDestinoSugeridaId)
-            ) {
-                setBodegaDestinoId(prestamo.bodegaDestinoSugeridaId);
-            } else if (!bodegasFiltradas.some((b) => b.id === bodegaDestinoId)) {
-                setBodegaDestinoId(bodegasFiltradas[0].id);
-            }
+        if (!prestamo) {
+            setBodegaDestinoId("");
+            return;
         }
-    }, [bodegasFiltradas, prestamo, bodegaDestinoId]);
+
+        setBodegaDestinoId((bodegaActual) => {
+            if (bodegasFiltradas.some((b) => b.id === bodegaActual)) {
+                return bodegaActual;
+            }
+
+            const sugerenciaCompatible = prestamo.bodegaDestinoSugeridaId &&
+                bodegasFiltradas.some((b) => b.id === prestamo.bodegaDestinoSugeridaId)
+                ? prestamo.bodegaDestinoSugeridaId
+                : undefined;
+
+            return sugerenciaCompatible ?? "";
+        });
+    }, [bodegasFiltradas, prestamo]);
 
     async function handleBuscar(e: React.FormEvent): Promise<void> {
         e.preventDefault();
@@ -78,6 +95,7 @@ export function RecepcionPrestamoView({
 
         setBuscando(true);
         setRecepcionadoExitoso(false);
+        setBodegaDestinoId("");
         try {
             const res = await buscarPrestamoPorCodigoAction(normalizado);
             if (!res.ok || !res.prestamo) {
@@ -85,9 +103,6 @@ export function RecepcionPrestamoView({
                 setPrestamo(null);
             } else {
                 setPrestamo(res.prestamo);
-                if (res.prestamo.bodegaDestinoSugeridaId) {
-                    setBodegaDestinoId(res.prestamo.bodegaDestinoSugeridaId);
-                }
                 toast.success("Envío localizado. Revise los insumos antes de confirmar.");
             }
         } catch {
@@ -101,7 +116,8 @@ export function RecepcionPrestamoView({
         e.preventDefault();
         if (!prestamo) return;
 
-        if (!bodegaDestinoId) {
+        if (!bodegaDestinoId || !bodegasFiltradas.some((b) => b.id === bodegaDestinoId)) {
+            setBodegaDestinoId("");
             toast.error("Debe seleccionar la bodega destino para almacenar el stock.");
             return;
         }
@@ -256,7 +272,9 @@ export function RecepcionPrestamoView({
                                     <span>Bodega de Destino *</span>
                                     {bodegasFiltradas.length === 0 ? (
                                         <p className="text-xs text-rose-600 font-medium">
-                                            No tienes bodegas asignadas o activas en el centro de destino de este préstamo.
+                                            {hayBodegasEnCentroDestino
+                                                ? "No hay bodegas compatibles con los productos de este préstamo."
+                                                : "No tienes bodegas asignadas o disponibles en el centro de destino de este préstamo."}
                                         </p>
                                     ) : (
                                         <Select
@@ -265,6 +283,7 @@ export function RecepcionPrestamoView({
                                             required
                                             className="bg-white"
                                         >
+                                            <option value="">Seleccione una bodega</option>
                                             {bodegasFiltradas.map((b) => (
                                                 <option key={b.id} value={b.id}>
                                                     {b.nombre}
@@ -289,7 +308,7 @@ export function RecepcionPrestamoView({
                             <div className="pt-2 flex justify-end">
                                 <Button
                                     type="submit"
-                                    disabled={confirmando || bodegasFiltradas.length === 0}
+                                    disabled={confirmando || !bodegaDestinoId || bodegasFiltradas.length === 0}
                                     className="bg-teal-700 hover:bg-teal-800 text-white font-medium flex items-center gap-2"
                                 >
                                     <PackageCheck className="h-4 w-4" />

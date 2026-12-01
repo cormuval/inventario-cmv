@@ -25,7 +25,7 @@ export async function listarLotesDisponibles(bodegaId: string): Promise<LotesDis
         const lotes = await prisma.stock.findMany({
             where: { bodegaId, cantidadDisponible: { gt: 0 } },
             include: {
-                producto: { select: { descripcion: true } },
+                producto: { select: { descripcion: true, linea: true } },
                 bodega: { select: { nombre: true } }
             },
             orderBy: [{ producto: { descripcion: "asc" } }, { fechaCaducidad: "asc" }]

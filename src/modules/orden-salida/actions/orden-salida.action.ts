@@ -1,7 +1,6 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import type { PrismaClient } from "@prisma/client";
 
 // lib
 import { requireSessionUser, puedeOperarSalida } from "@/shared/lib/auth";
@@ -10,6 +9,10 @@ import { obtenerAlcanceInventario, validarCentroBodegaEnAlcance, validarLecturaC
 import { AuditLogger } from "@/shared/lib/logger";
 import type { ResultadoCorreo } from "@/shared/lib/correo";
 import { prisma } from "@/shared/lib/prisma";
+import {
+    bloquearYValidarAcreditaciones,
+    validarCentrosBodegasBloqueadas
+} from "@/shared/lib/compatibilidad-stock-transaccional";
 
 // constants
 import { esUnidadMerma } from "@/modules/orden-salida/constants/destinos";
@@ -21,13 +24,17 @@ import { crearOrdenSalidaSchema, ordenSalidaDetalleSchema, reenvioComprobanteSch
 import type { ActionState } from "@/shared/types/action-state";
 
 // utils
-import { validarSalidaLoteCaducado } from "@/modules/stock/utils/movimientos";
 import { generarComprobanteSalidaPDF } from "@/modules/orden-salida/utils/pdf-comprobante";
 import { cargarOrdenParaComprobante, enviarComprobanteSalida } from "@/modules/orden-salida/utils/envio-comprobante";
 import { generarCodigoRecepcion } from "@/modules/orden-salida/utils/codigo-recepcion";
 import { notificarPrestamoEnviado } from "@/modules/orden-salida/utils/notificar-prestamo";
-
-type Tx = Omit<PrismaClient, "$connect" | "$disconnect" | "$on" | "$transaction" | "$use" | "$extends">;
+import {
+    anularPrestamoTransaccional,
+    crearOrdenSalidaTransaccional,
+    descontarStock,
+    devolverStock,
+    obtenerErrorCompatibilidadDestino
+} from "@/modules/orden-salida/utils/orden-salida-transaccional";
 
 interface DetalleSalidaForm {
     productoId: number;
@@ -35,8 +42,6 @@ interface DetalleSalidaForm {
     lote: string;
     fechaCaducidad: Date;
 }
-
-
 
 function respuestaSalidaRegistrada(id: string, envio: ResultadoCorreo | null, para?: string): ActionState {
     if (envio?.ok) {
@@ -98,6 +103,10 @@ export async function crearOrdenSalida(prevState: ActionState, formData: FormDat
             if (!bodegaDestino || !bodegaDestino.estado || bodegaDestino.centroId !== parsed.centroId) {
                 return { ok: false, message: "La bodega destino seleccionada no existe o no pertenece al mismo centro de salud." };
             }
+            const errorCompatibilidad = await obtenerErrorCompatibilidadDestino(prisma, bodegaDestino.tipo, parsed.detalles);
+            if (errorCompatibilidad) {
+                return { ok: false, message: errorCompatibilidad };
+            }
             parsed.destino = bodegaDestino.nombre;
         }
 
@@ -126,6 +135,10 @@ export async function crearOrdenSalida(prevState: ActionState, formData: FormDat
             });
             if (!bodegaDest || !bodegaDest.estado || bodegaDest.centroId !== centroDestinoId) {
                 return { ok: false, message: "La bodega de destino seleccionada no pertenece al centro de destino o no está activa." };
+            }
+            const errorCompatibilidad = await obtenerErrorCompatibilidadDestino(prisma, bodegaDest.tipo, parsed.detalles);
+            if (errorCompatibilidad) {
+                return { ok: false, message: errorCompatibilidad };
             }
             bodegaDestinoId = bodegaDest.id;
 
@@ -156,56 +169,25 @@ export async function crearOrdenSalida(prevState: ActionState, formData: FormDat
         let intentos = 0;
         while (intentos < 3) {
             try {
-                orden = await prisma.$transaction(async (tx) => {
-                    const nuevaOrden = await tx.ordenSalida.create({
-                        data: {
-                            fecha: parsed.fecha,
-                            usuarioId: user.id,
-                            bodegaId: parsed.bodegaId,
-                            bodegaDestinoId: esTraspasoBodega ? bodegaDestinoId : (esAOtroCentro ? bodegaDestinoId : (parsed.bodegaDestinoId ?? null)),
-                            tipoSalida: parsed.tipoSalida,
-                            centroId: parsed.centroId,
-                            centroDestinoId: esAOtroCentro ? centroDestinoId : null,
-                            destino: parsed.destino,
-                            codigoSalida: parsed.codigoSalida || null,
-                            correoDestino: parsed.correoDestino || null,
-                            codigoRecepcion: esAOtroCentro ? codigoRecepcion : null,
-                            estadoPrestamo: esAOtroCentro ? estadoPrestamo : null,
-                            fechaLimiteRecepcion: esAOtroCentro ? fechaLimiteRecepcion : null,
-                            advertenciaCaducidadAceptada: parsed.advertenciaCaducidadAceptada ?? false
-                        }
-                    });
-
-                    for (const detalle of parsed.detalles) {
-                        await descontarStock(tx, {
-                            productoId: detalle.productoId,
-                            bodegaId: parsed.bodegaId,
-                            cantidad: detalle.cantidad,
-                            lote: detalle.lote,
-                            fechaCaducidad: detalle.fechaCaducidad,
-                            tipoSalida: parsed.tipoSalida
-                        });
-
-                        if (esTraspasoBodega && bodegaDestinoId) {
-                            await devolverStock(tx, {
-                                productoId: detalle.productoId,
-                                bodegaId: bodegaDestinoId,
-                                cantidad: detalle.cantidad,
-                                lote: detalle.lote,
-                                fechaCaducidad: detalle.fechaCaducidad
-                            });
-                        }
-
-                        await tx.ordenSalidaDetalle.create({
-                            data: {
-                                ...detalle,
-                                ordenSalidaId: nuevaOrden.id
-                            }
-                        });
-                    }
-
-                    return nuevaOrden;
-                });
+                orden = await prisma.$transaction((tx) => crearOrdenSalidaTransaccional(tx, {
+                    fecha: parsed.fecha,
+                    usuarioId: user.id,
+                    bodegaId: parsed.bodegaId,
+                    bodegaDestinoId: esTraspasoBodega || esAOtroCentro
+                        ? bodegaDestinoId
+                        : (parsed.bodegaDestinoId ?? null),
+                    tipoSalida: parsed.tipoSalida,
+                    centroId: parsed.centroId,
+                    centroDestinoId: esAOtroCentro ? centroDestinoId : null,
+                    destino: parsed.destino,
+                    codigoSalida: parsed.codigoSalida ?? null,
+                    correoDestino: parsed.correoDestino ?? null,
+                    codigoRecepcion: esAOtroCentro ? codigoRecepcion : null,
+                    estadoPrestamo: esAOtroCentro ? estadoPrestamo : null,
+                    fechaLimiteRecepcion: esAOtroCentro ? fechaLimiteRecepcion : null,
+                    advertenciaCaducidadAceptada: parsed.advertenciaCaducidadAceptada ?? false,
+                    detalles: parsed.detalles
+                }));
                 break;
             } catch (err: unknown) {
                 const esErrorP2002 =
@@ -337,6 +319,15 @@ export async function actualizarDetalleSalida(detalleId: string, formData: FormD
         }
 
         await prisma.$transaction(async (tx) => {
+            await bloquearYValidarAcreditaciones(tx, [
+                { bodegaId: previo.ordenSalida.bodegaId, productoIds: [previo.productoId] },
+                ...(esTraspaso && bodegaDestinoId ? [{ bodegaId: bodegaDestinoId, productoIds: [parsed.productoId] }] : [])
+            ], {
+                validarBodegasBloqueadas: (bodegas) => validarCentrosBodegasBloqueadas(bodegas, {
+                    [previo.ordenSalida.bodegaId]: previo.ordenSalida.centroId,
+                    ...(bodegaDestinoId ? { [bodegaDestinoId]: previo.ordenSalida.centroId } : {})
+                })
+            });
             await devolverStock(tx, {
                 productoId: previo.productoId,
                 bodegaId: previo.ordenSalida.bodegaId,
@@ -431,6 +422,15 @@ export async function eliminarDetalleSalida(detalleId: string): Promise<ActionSt
         }
 
         await prisma.$transaction(async (tx) => {
+            await bloquearYValidarAcreditaciones(tx, [
+                { bodegaId: detalle.ordenSalida.bodegaId, productoIds: [detalle.productoId] },
+                ...(esTraspaso && bodegaDestinoId ? [{ bodegaId: bodegaDestinoId, productoIds: [] }] : [])
+            ], {
+                validarBodegasBloqueadas: (bodegas) => validarCentrosBodegasBloqueadas(bodegas, {
+                    [detalle.ordenSalida.bodegaId]: detalle.ordenSalida.centroId,
+                    ...(bodegaDestinoId ? { [bodegaDestinoId]: detalle.ordenSalida.centroId } : {})
+                })
+            });
             await devolverStock(tx, {
                 productoId: detalle.productoId,
                 bodegaId: detalle.ordenSalida.bodegaId,
@@ -486,82 +486,6 @@ function leerDetallesSalida(formData: FormData): DetalleSalidaForm[] {
         lote: lotes[index]?.toString() ?? "",
         fechaCaducidad: new Date(caducidades[index]?.toString() ?? "")
     }));
-}
-
-async function descontarStock(
-    tx: Tx,
-    input: {
-        productoId: number;
-        bodegaId: string;
-        cantidad: number;
-        lote: string;
-        fechaCaducidad: Date;
-        tipoSalida: string;
-        esCompensacion?: boolean;
-    }
-): Promise<void> {
-    const stock = await tx.stock.findUnique({
-        where: {
-            stock_lote_unico: {
-                productoId: input.productoId,
-                bodegaId: input.bodegaId,
-                lote: input.lote,
-                fechaCaducidad: input.fechaCaducidad
-            }
-        }
-    });
-
-    if (!stock || stock.cantidadDisponible <= 0) {
-        throw new Error(`El lote "${input.lote}" no tiene stock disponible (saldo: 0).`);
-    }
-
-    if (stock.cantidadDisponible < input.cantidad) {
-        throw new Error(`Stock insuficiente para el lote "${input.lote}". Solicitado: ${input.cantidad}, disponible: ${stock.cantidadDisponible}.`);
-    }
-
-    if (!input.esCompensacion) {
-        const validacion = validarSalidaLoteCaducado(input.tipoSalida, stock.fechaCaducidad);
-        if (!validacion.valido) {
-            throw new Error(validacion.motivo);
-        }
-    }
-
-    await tx.stock.update({
-        where: { id: stock.id },
-        data: {
-            cantidadDisponible: { decrement: input.cantidad },
-            fechaUltimaActualizacion: new Date()
-        }
-    });
-}
-
-async function devolverStock(
-    tx: Tx,
-    input: { productoId: number; bodegaId: string; cantidad: number; lote: string; fechaCaducidad: Date }
-): Promise<void> {
-    await tx.stock.upsert({
-        where: {
-            stock_lote_unico: {
-                productoId: input.productoId,
-                bodegaId: input.bodegaId,
-                lote: input.lote,
-                fechaCaducidad: input.fechaCaducidad
-            }
-        },
-        update: {
-            cantidadDisponible: { increment: input.cantidad },
-            fechaUltimaActualizacion: new Date()
-        },
-        create: {
-            productoId: input.productoId,
-            bodegaId: input.bodegaId,
-            cantidadDisponible: input.cantidad,
-            stockMinimo: 0,
-            lote: input.lote,
-            fechaCaducidad: input.fechaCaducidad,
-            fechaUltimaActualizacion: new Date()
-        }
-    });
 }
 
 export async function descargarComprobanteSalidaAction(
@@ -672,33 +596,13 @@ export async function anularPrestamoAction(ordenSalidaId: string, motivo: string
             return { ok: false, message: "Solo se pueden anular préstamos que se encuentren en estado 'EN_TRANSITO'." };
         }
 
-        await prisma.$transaction(async (tx) => {
-            const { count } = await tx.ordenSalida.updateMany({
-                where: {
-                    id: orden.id,
-                    estadoPrestamo: "EN_TRANSITO"
-                },
-                data: {
-                    estadoPrestamo: "ANULADO",
-                    observacionRecepcion: `Anulado: ${motivoTrim}`
-                }
-            });
-
-            if (count !== 1) {
-                throw new Error("PRESTAMO_YA_PROCESADO");
-            }
-
-            // Devolver stock a la bodega de origen por lote y caducidad
-            for (const d of orden.detalles) {
-                await devolverStock(tx, {
-                    productoId: d.productoId,
-                    bodegaId: orden.bodegaId,
-                    cantidad: d.cantidad,
-                    lote: d.lote,
-                    fechaCaducidad: d.fechaCaducidad
-                });
-            }
-        });
+        await prisma.$transaction((tx) => anularPrestamoTransaccional(tx, {
+            ordenSalidaId: orden.id,
+            bodegaId: orden.bodegaId,
+            centroId: orden.centroId,
+            motivo: motivoTrim,
+            detalles: orden.detalles
+        }));
 
         await AuditLogger.log({
             usuarioId: user.id,

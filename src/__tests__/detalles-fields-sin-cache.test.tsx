@@ -10,6 +10,7 @@ import { OrdenEntradaDetallesField } from "@/modules/orden-entrada/components/or
 interface StockMock extends Stock {
     producto: {
         descripcion: string;
+        linea: string;
     };
     bodega: {
         nombre: string;
@@ -26,7 +27,7 @@ function crearStockMock(overrides: Partial<StockMock> = {}): StockMock {
         stockMinimo: 10,
         lote: "LOT-A1",
         fechaCaducidad: new Date("2028-12-31T00:00:00.000Z"),
-        producto: { descripcion: "PARACETAMOL 500 MG" },
+        producto: { descripcion: "PARACETAMOL 500 MG", linea: "CLINICO" },
         bodega: { nombre: "Bodega Principal" },
         ...overrides
     };
@@ -42,7 +43,7 @@ describe("Estandarización de Selectores y Erradicación de Datalist / Caché", 
                 lote: "LOT-A1",
                 cantidadDisponible: 50,
                 fechaCaducidad: new Date("2028-12-31T00:00:00.000Z"),
-                producto: { descripcion: "PARACETAMOL 500 MG" }
+                producto: { descripcion: "PARACETAMOL 500 MG", linea: "CLINICO" }
             }),
             crearStockMock({
                 id: "stock-2",
@@ -51,7 +52,7 @@ describe("Estandarización de Selectores y Erradicación de Datalist / Caché", 
                 lote: "LOT-EXP",
                 cantidadDisponible: 20,
                 fechaCaducidad: new Date("2020-01-01T00:00:00.000Z"), // Vencido
-                producto: { descripcion: "AMOXICILINA 500 MG" }
+                producto: { descripcion: "AMOXICILINA 500 MG", linea: "CLINICO" }
             }),
             crearStockMock({
                 id: "stock-3",
@@ -60,7 +61,7 @@ describe("Estandarización de Selectores y Erradicación de Datalist / Caché", 
                 lote: "LOT-B1",
                 cantidadDisponible: 15,
                 fechaCaducidad: new Date("2028-05-15T00:00:00.000Z"),
-                producto: { descripcion: "IBUPROFENO 400 MG" }
+                producto: { descripcion: "IBUPROFENO 400 MG", linea: "CLINICO" }
             })
         ];
 
@@ -128,7 +129,7 @@ describe("Estandarización de Selectores y Erradicación de Datalist / Caché", 
                             lote: "LOT-CLAV-99",
                             cantidadDisponible: 30,
                             fechaCaducidad: new Date("2029-01-01T00:00:00.000Z"),
-                            producto: { descripcion: "CLAVULANICO 125 MG" }
+                            producto: { descripcion: "CLAVULANICO 125 MG", linea: "CLINICO" }
                         })
                     ]}
                     tipoSalida="Consumo Interno"

@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { listarLotesDisponibles } from "@/modules/orden-salida/actions/lotes-disponibles.action";
 
 // components
+import { OrdenSalidaDetallesField } from "@/modules/orden-salida/components/orden-salida-detalles-field";
 import { OrdenSalidaForm } from "@/modules/orden-salida/components/orden-salida-form";
 
 vi.mock("@/modules/orden-salida/actions/orden-salida.action", () => ({
@@ -23,6 +24,45 @@ const centro = { id: "c1", nombre: "CESFAM Barón", estado: true };
 const bodegas = [
     { id: "b1", nombre: "Farmacia", centroId: "c1", tipo: "CLINICA" as const, estado: true },
     { id: "b2", nombre: "Dental", centroId: "c1", tipo: "CLINICA" as const, estado: true }
+];
+
+const lotesConLineas = [
+    {
+        id: "stock-aseo-1",
+        productoId: 10,
+        bodegaId: "b1",
+        cantidadDisponible: 5,
+        fechaUltimaActualizacion: new Date(),
+        stockMinimo: 0,
+        lote: "ASEO-1",
+        fechaCaducidad: new Date("2028-12-31"),
+        producto: { descripcion: "Detergente", linea: "ASEO" },
+        bodega: { nombre: "Farmacia" }
+    },
+    {
+        id: "stock-aseo-2",
+        productoId: 10,
+        bodegaId: "b1",
+        cantidadDisponible: 5,
+        fechaUltimaActualizacion: new Date(),
+        stockMinimo: 0,
+        lote: "ASEO-2",
+        fechaCaducidad: new Date("2028-12-31"),
+        producto: { descripcion: "Detergente", linea: "ASEO" },
+        bodega: { nombre: "Farmacia" }
+    },
+    {
+        id: "stock-clinico",
+        productoId: 20,
+        bodegaId: "b1",
+        cantidadDisponible: 5,
+        fechaUltimaActualizacion: new Date(),
+        stockMinimo: 0,
+        lote: "CLINICO-1",
+        fechaCaducidad: new Date("2028-12-31"),
+        producto: { descripcion: "Jeringa", linea: "INSUMOS" },
+        bodega: { nombre: "Farmacia" }
+    }
 ];
 
 describe("OrdenSalidaForm — lotes por bodega", () => {
@@ -73,5 +113,38 @@ describe("OrdenSalidaForm — lotes por bodega", () => {
         render(<OrdenSalidaForm centros={[centro]} bodegas={bodegas} stocks={[]} centroId="c1" bodegaId="b1" errorLotes="No fue posible cargar los lotes de la bodega." puedeFiltrarCentro />);
 
         await waitFor(() => expect(toast.error).toHaveBeenCalledWith("No fue posible cargar los lotes de la bodega."));
+    });
+});
+
+describe("OrdenSalidaDetallesField — líneas seleccionadas", () => {
+    it("propaga líneas únicas al seleccionar y quitar lotes, incluso con productos repetidos y mezcla", async () => {
+        const onLineasSeleccionadasChange = vi.fn();
+        render(
+            <OrdenSalidaDetallesField
+                bodegaId="b1"
+                stocks={lotesConLineas}
+                onLineasSeleccionadasChange={onLineasSeleccionadasChange}
+            />
+        );
+
+        fireEvent.click(screen.getAllByRole("combobox")[0]);
+        fireEvent.click(screen.getByRole("option", { name: /ASEO-1/ }));
+        await waitFor(() => expect(onLineasSeleccionadasChange).toHaveBeenLastCalledWith(["ASEO"]));
+
+        fireEvent.click(screen.getByRole("button", { name: /agregar/i }));
+        fireEvent.click(screen.getAllByRole("combobox")[1]);
+        fireEvent.click(screen.getByRole("option", { name: /ASEO-2/ }));
+        await waitFor(() => expect(onLineasSeleccionadasChange).toHaveBeenLastCalledWith(["ASEO"]));
+
+        fireEvent.click(screen.getAllByRole("button", { name: /agregar/i })[1]);
+        fireEvent.click(screen.getAllByRole("combobox")[2]);
+        fireEvent.click(screen.getByRole("option", { name: /CLINICO-1/ }));
+        await waitFor(() => expect(onLineasSeleccionadasChange).toHaveBeenLastCalledWith(["ASEO", "INSUMOS"]));
+
+        fireEvent.click(screen.getAllByRole("button", { name: /quitar/i })[0]);
+        await waitFor(() => expect(onLineasSeleccionadasChange).toHaveBeenLastCalledWith(["ASEO", "INSUMOS"]));
+
+        fireEvent.click(screen.getAllByRole("button", { name: /quitar/i })[0]);
+        await waitFor(() => expect(onLineasSeleccionadasChange).toHaveBeenLastCalledWith(["INSUMOS"]));
     });
 });

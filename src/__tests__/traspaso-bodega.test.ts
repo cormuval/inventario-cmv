@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // lib
 import * as authLib from "@/shared/lib/auth";
+import { bloquearYValidarAcreditaciones } from "@/shared/lib/compatibilidad-stock-transaccional";
 import { prisma } from "@/shared/lib/prisma";
 
 // actions
@@ -24,6 +25,11 @@ vi.mock("@/shared/lib/auth", async (importOriginal) => {
 
 vi.mock("@/shared/lib/logger", () => ({ AuditLogger: { log: vi.fn() } }));
 
+vi.mock("@/shared/lib/compatibilidad-stock-transaccional", async (importOriginal) => ({
+    ...await importOriginal<typeof import("@/shared/lib/compatibilidad-stock-transaccional")>(),
+    bloquearYValidarAcreditaciones: vi.fn()
+}));
+
 vi.mock("@/shared/lib/prisma", () => ({
     prisma: {
         $transaction: vi.fn(),
@@ -32,13 +38,14 @@ vi.mock("@/shared/lib/prisma", () => ({
         encargadosBodega: { findMany: vi.fn() },
         ordenSalida: { findMany: vi.fn(), create: vi.fn() },
         ordenSalidaDetalle: { findMany: vi.fn(), create: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn(), delete: vi.fn() },
+        producto: { findMany: vi.fn() },
         stock: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), upsert: vi.fn() }
     }
 }));
 
 const centroBaron = { id: "centro-1", nombre: "CESFAM Barón", estado: true };
 const bodegaFarmacia = { id: "b1", nombre: "Bodega Farmacia", centroId: "centro-1", estado: true };
-const bodegaVacunatorio = { id: "b2", nombre: "Bodega Vacunatorio", centroId: "centro-1", estado: true };
+const bodegaVacunatorio = { id: "b2", nombre: "Bodega Vacunatorio", centroId: "centro-1", estado: true, tipo: "CLINICA" };
 
 function sesionOperador(): void {
     vi.mocked(authLib.requireSessionUser).mockResolvedValue({
@@ -82,6 +89,175 @@ function crearFormDataTraspaso(options: {
 describe("traspaso a otra bodega en el mismo centro", () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        vi.mocked(prisma.producto.findMany).mockResolvedValue([{ id: 1, linea: "CLINICO" }] as never);
+        vi.mocked(bloquearYValidarAcreditaciones).mockResolvedValue(new Map());
+    });
+
+    it("rechaza todos los detalles si un producto es incompatible con la bodega destino", async () => {
+        sesionOperador();
+        vi.mocked(prisma.bodega.findUnique).mockResolvedValue(bodegaVacunatorio as never);
+        vi.mocked(prisma.producto.findMany).mockResolvedValue([{ id: 1, linea: "ASEO" }] as never);
+
+        const resultado = await crearOrdenSalida(
+            { ok: false, message: "" },
+            crearFormDataTraspaso({ bodegaDestinoId: "b2" })
+        );
+
+        expect(resultado.ok).toBe(false);
+        expect(resultado.message).toContain("solo pueden ingresarse en bodegas de aseo");
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("revalida la compatibilidad dentro de la transacción antes de crear la orden", async () => {
+        sesionOperador();
+        vi.mocked(prisma.bodega.findUnique).mockResolvedValue(bodegaVacunatorio as never);
+        vi.mocked(bloquearYValidarAcreditaciones).mockRejectedValue(
+            new Error("Los productos de aseo solo pueden ingresarse en bodegas de aseo.")
+        );
+        const tx = {
+            bodega: { findUnique: vi.fn().mockResolvedValue({ tipo: "CLINICA" }) },
+            producto: { findMany: vi.fn().mockResolvedValue([{ linea: "ASEO" }]) },
+            ordenSalida: { create: vi.fn() },
+            stock: { findUnique: vi.fn(), update: vi.fn(), upsert: vi.fn() },
+            ordenSalidaDetalle: { create: vi.fn() }
+        };
+        vi.mocked(prisma.$transaction).mockImplementation((async (fn: (client: unknown) => Promise<unknown>) => fn(tx)) as never);
+
+        const resultado = await crearOrdenSalida(
+            { ok: false, message: "" },
+            crearFormDataTraspaso({ bodegaDestinoId: "b2" })
+        );
+
+        expect(resultado.ok).toBe(false);
+        expect(resultado.message).toContain("solo pueden ingresarse en bodegas de aseo");
+        expect(bloquearYValidarAcreditaciones).toHaveBeenCalledWith(tx, [
+            { bodegaId: "b1", productoIds: [] },
+            { bodegaId: "b2", productoIds: [1] }
+        ], expect.objectContaining({ validarBodegasBloqueadas: expect.any(Function) }));
+        expect(tx.ordenSalida.create).not.toHaveBeenCalled();
+    });
+
+    it("rechaza si origen o destino dejan de pertenecer al centro antes del lock", async () => {
+        sesionOperador();
+        vi.mocked(prisma.bodega.findUnique).mockResolvedValue(bodegaVacunatorio as never);
+        const tx = {
+            ordenSalida: { create: vi.fn() },
+            ordenSalidaDetalle: { create: vi.fn() },
+            stock: { findUnique: vi.fn(), update: vi.fn(), upsert: vi.fn() }
+        };
+        vi.mocked(prisma.$transaction).mockImplementation((async (fn: (client: unknown) => Promise<unknown>) => fn(tx)) as never);
+        vi.mocked(bloquearYValidarAcreditaciones).mockImplementationOnce(async (_tx, _acreditaciones, opciones) => {
+            opciones?.validarBodegasBloqueadas?.(new Map([
+                ["b1", { centroId: "centro-1", tipo: "CLINICA", estado: true }],
+                ["b2", { centroId: "centro-2", tipo: "CLINICA", estado: true }]
+            ]));
+            return new Map();
+        });
+
+        const resultado = await crearOrdenSalida(
+            { ok: false, message: "" },
+            crearFormDataTraspaso({ bodegaDestinoId: "b2" })
+        );
+
+        expect(resultado).toMatchObject({
+            ok: false,
+            message: "La bodega seleccionada ya no pertenece al centro esperado."
+        });
+        expect(tx.ordenSalida.create).not.toHaveBeenCalled();
+        expect(tx.stock.update).not.toHaveBeenCalled();
+        expect(tx.stock.upsert).not.toHaveBeenCalled();
+    });
+
+    it("rechaza íntegramente un traspaso mixto si la validación bloqueada detecta una línea incompatible", async () => {
+        sesionOperador();
+        vi.mocked(prisma.bodega.findUnique).mockResolvedValue(bodegaVacunatorio as never);
+        vi.mocked(prisma.producto.findMany).mockResolvedValue([
+            { id: 1, linea: "CLINICO" },
+            { id: 2, linea: "CLINICO" }
+        ] as never);
+        vi.mocked(bloquearYValidarAcreditaciones).mockRejectedValue(
+            new Error("Los productos de aseo solo pueden ingresarse en bodegas de aseo.")
+        );
+        const tx = {
+            bodega: { findUnique: vi.fn().mockResolvedValue({ tipo: "CLINICA" }) },
+            producto: { findMany: vi.fn().mockResolvedValue([{ linea: "CLINICO" }, { linea: "CLINICO" }]) },
+            ordenSalida: { create: vi.fn().mockResolvedValue({ id: "orden-mixta" }) },
+            ordenSalidaDetalle: { create: vi.fn() },
+            stock: {
+                findUnique: vi.fn().mockResolvedValue({
+                    id: "stock-origen",
+                    cantidadDisponible: 20,
+                    fechaCaducidad: new Date("2028-12-31")
+                }),
+                update: vi.fn(),
+                upsert: vi.fn()
+            }
+        };
+        vi.mocked(prisma.$transaction).mockImplementation((async (fn: (client: unknown) => Promise<unknown>) => fn(tx)) as never);
+
+        const formData = crearFormDataTraspaso({ bodegaDestinoId: "b2" });
+        formData.append("productoId", "2");
+        formData.append("cantidad", "3");
+        formData.append("lote", "LOTE-02");
+        formData.append("fechaCaducidad", "2028-12-31T00:00:00.000Z");
+
+        const resultado = await crearOrdenSalida({ ok: false, message: "" }, formData);
+
+        expect(resultado).toMatchObject({
+            ok: false,
+            message: "Los productos de aseo solo pueden ingresarse en bodegas de aseo."
+        });
+        expect(bloquearYValidarAcreditaciones).toHaveBeenCalledWith(tx, [
+            { bodegaId: "b1", productoIds: [] },
+            { bodegaId: "b2", productoIds: [1, 2] }
+        ], expect.objectContaining({ validarBodegasBloqueadas: expect.any(Function) }));
+        expect(tx.ordenSalida.create).not.toHaveBeenCalled();
+        expect(tx.stock.update).not.toHaveBeenCalled();
+        expect(tx.stock.upsert).not.toHaveBeenCalled();
+    });
+
+    it("declara ambas bodegas antes del primer write aunque sus IDs lleguen invertidos", async () => {
+        sesionOperador();
+        vi.mocked(prisma.bodega.findUnique).mockResolvedValue({
+            id: "a-destino",
+            nombre: "Bodega A",
+            centroId: "centro-1",
+            estado: true,
+            tipo: "CLINICA"
+        } as never);
+        const tx = {
+            bodega: { findUnique: vi.fn().mockResolvedValue({ tipo: "CLINICA" }) },
+            producto: { findMany: vi.fn().mockResolvedValue([{ linea: "CLINICO" }]) },
+            ordenSalida: { create: vi.fn().mockResolvedValue({ id: "orden-bilateral" }) },
+            ordenSalidaDetalle: { create: vi.fn() },
+            stock: {
+                findUnique: vi.fn().mockResolvedValue({
+                    id: "stock-origen",
+                    cantidadDisponible: 20,
+                    fechaCaducidad: new Date("2028-12-31")
+                }),
+                update: vi.fn(),
+                upsert: vi.fn()
+            }
+        };
+        vi.mocked(prisma.$transaction).mockImplementation((async (fn: (client: unknown) => Promise<unknown>) => fn(tx)) as never);
+
+        const resultado = await crearOrdenSalida(
+            { ok: false, message: "" },
+            crearFormDataTraspaso({ bodegaDestinoId: "a-destino" })
+        );
+
+        expect(resultado.ok).toBe(true);
+        expect(bloquearYValidarAcreditaciones).toHaveBeenCalledWith(tx, [
+            { bodegaId: "b1", productoIds: [] },
+            { bodegaId: "a-destino", productoIds: [1] }
+        ], expect.objectContaining({ validarBodegasBloqueadas: expect.any(Function) }));
+        expect(vi.mocked(bloquearYValidarAcreditaciones).mock.invocationCallOrder[0]).toBeLessThan(
+            tx.ordenSalida.create.mock.invocationCallOrder[0]
+        );
+        expect(vi.mocked(bloquearYValidarAcreditaciones).mock.invocationCallOrder[0]).toBeLessThan(
+            tx.stock.update.mock.invocationCallOrder[0]
+        );
     });
 
     it("ejecuta traspaso atómico descontando en origen e incrementando en destino", async () => {
@@ -89,6 +265,8 @@ describe("traspaso a otra bodega en el mismo centro", () => {
         vi.mocked(prisma.bodega.findUnique).mockResolvedValue(bodegaVacunatorio as never);
 
         const tx = {
+            bodega: { findUnique: vi.fn().mockResolvedValue({ tipo: "CLINICA" }) },
+            producto: { findMany: vi.fn().mockResolvedValue([{ linea: "CLINICO" }]) },
             ordenSalida: {
                 create: vi.fn().mockResolvedValue({ id: "orden-traspaso-1" })
             },
@@ -212,6 +390,8 @@ describe("traspaso a otra bodega en el mismo centro", () => {
 
         const loteVencido = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
         const tx = {
+            bodega: { findUnique: vi.fn().mockResolvedValue({ tipo: "CLINICA" }) },
+            producto: { findMany: vi.fn().mockResolvedValue([{ linea: "CLINICO" }]) },
             ordenSalida: { create: vi.fn().mockResolvedValue({ id: "orden-1" }) },
             stock: {
                 findUnique: vi.fn().mockResolvedValue({
@@ -242,6 +422,8 @@ describe("traspaso a otra bodega en el mismo centro", () => {
         vi.mocked(prisma.bodega.findUnique).mockResolvedValue(bodegaVacunatorio as never);
 
         const tx = {
+            bodega: { findUnique: vi.fn().mockResolvedValue({ tipo: "CLINICA" }) },
+            producto: { findMany: vi.fn().mockResolvedValue([{ linea: "CLINICO" }]) },
             ordenSalida: { create: vi.fn().mockResolvedValue({ id: "orden-1" }) },
             stock: {
                 findUnique: vi.fn().mockResolvedValue({
@@ -284,6 +466,8 @@ describe("traspaso a otra bodega en el mismo centro", () => {
         vi.mocked(prisma.ordenSalidaDetalle.findUniqueOrThrow).mockResolvedValue(detalleExistente as never);
 
         const tx = {
+            bodega: { findUnique: vi.fn().mockResolvedValue({ tipo: "CLINICA" }) },
+            producto: { findMany: vi.fn().mockResolvedValue([{ linea: "CLINICO" }]) },
             stock: {
                 upsert: vi.fn().mockResolvedValue({}),
                 findUnique: vi.fn().mockResolvedValue({
@@ -365,6 +549,8 @@ describe("traspaso a otra bodega en el mismo centro", () => {
         vi.mocked(prisma.ordenSalidaDetalle.findUniqueOrThrow).mockResolvedValue(detallePrevio as never);
 
         const tx = {
+            bodega: { findUnique: vi.fn().mockResolvedValue({ tipo: "CLINICA" }) },
+            producto: { findMany: vi.fn().mockResolvedValue([{ linea: "CLINICO" }]) },
             stock: {
                 upsert: vi.fn().mockResolvedValue({}),
                 findUnique: vi.fn().mockResolvedValue({
@@ -403,6 +589,117 @@ describe("traspaso a otra bodega en el mismo centro", () => {
                 entidad: "OrdenSalidaDetalle"
             })
         );
+    });
+
+    it("rechaza editar un traspaso con un producto incompatible antes de tocar stock", async () => {
+        sesionOperador();
+        const fechaLote = new Date(Date.now() + 200 * 24 * 60 * 60 * 1000);
+        vi.mocked(prisma.ordenSalidaDetalle.findUniqueOrThrow).mockResolvedValue({
+            id: "det-traspaso-3",
+            productoId: 1,
+            cantidad: 5,
+            lote: "LOTE-01",
+            fechaCaducidad: fechaLote,
+            ordenSalida: {
+                id: "ord-3",
+                centroId: "centro-1",
+                bodegaId: "b1",
+                bodegaDestinoId: "b2",
+                tipoSalida: "A otra bodega"
+            }
+        } as never);
+        vi.mocked(bloquearYValidarAcreditaciones).mockRejectedValue(
+            new Error("Los productos de aseo solo pueden ingresarse en bodegas de aseo.")
+        );
+        const tx = {
+            bodega: { findUnique: vi.fn().mockResolvedValue({ tipo: "CLINICA" }) },
+            producto: { findMany: vi.fn().mockResolvedValue([{ linea: "CLINICO" }]) },
+            stock: {
+                upsert: vi.fn(),
+                findUnique: vi.fn().mockResolvedValue({
+                    id: "stock-reversion",
+                    cantidadDisponible: 20,
+                    fechaCaducidad: fechaLote
+                }),
+                update: vi.fn()
+            },
+            ordenSalidaDetalle: { update: vi.fn() }
+        };
+        vi.mocked(prisma.$transaction).mockImplementation((async (fn: (client: unknown) => Promise<unknown>) => fn(tx)) as never);
+        const formData = new FormData();
+        formData.set("productoId", "2");
+        formData.set("cantidad", "5");
+        formData.set("lote", "LOTE-ASEO");
+        formData.set("fechaCaducidad", fechaLote.toISOString());
+
+        const resultado = await actualizarDetalleSalida("det-traspaso-3", formData);
+
+        expect(resultado.ok).toBe(false);
+        expect(resultado.message).toContain("solo pueden ingresarse en bodegas de aseo");
+        expect(bloquearYValidarAcreditaciones).toHaveBeenCalledWith(tx, [
+            { bodegaId: "b1", productoIds: [1] },
+            { bodegaId: "b2", productoIds: [2] }
+        ], expect.objectContaining({ validarBodegasBloqueadas: expect.any(Function) }));
+        const opcionesBloqueo = vi.mocked(bloquearYValidarAcreditaciones).mock.calls[0][2];
+        expect(() => opcionesBloqueo?.validarBodegasBloqueadas?.(new Map([
+            ["b1", { centroId: "centro-1", tipo: "CLINICA", estado: true }],
+            ["b2", { centroId: "centro-reasignado", tipo: "CLINICA", estado: true }]
+        ]))).toThrow("La bodega seleccionada ya no pertenece al centro esperado.");
+        expect(tx.stock.upsert).not.toHaveBeenCalled();
+        expect(tx.stock.update).not.toHaveBeenCalled();
+        expect(tx.ordenSalidaDetalle.update).not.toHaveBeenCalled();
+    });
+
+    it("rechaza eliminar una reversión si la bodega original fue reclasificada incompatible", async () => {
+        sesionOperador();
+        const fechaCaducidad = new Date("2028-12-31");
+        vi.mocked(prisma.ordenSalidaDetalle.findUniqueOrThrow).mockResolvedValue({
+            id: "det-reversion-incompatible",
+            productoId: 1,
+            cantidad: 5,
+            lote: "LOTE-01",
+            fechaCaducidad,
+            ordenSalida: {
+                id: "ord-reversion-incompatible",
+                centroId: "centro-1",
+                bodegaId: "b1",
+                bodegaDestinoId: "b2",
+                tipoSalida: "A otra bodega"
+            }
+        } as never);
+        vi.mocked(bloquearYValidarAcreditaciones).mockRejectedValue(
+            new Error("Los productos de aseo solo pueden ingresarse en bodegas de aseo.")
+        );
+        const tx = {
+            stock: {
+                upsert: vi.fn(),
+                findUnique: vi.fn().mockResolvedValue({
+                    id: "stock-destino",
+                    cantidadDisponible: 20,
+                    fechaCaducidad
+                }),
+                update: vi.fn()
+            },
+            ordenSalidaDetalle: { delete: vi.fn() }
+        };
+        vi.mocked(prisma.$transaction).mockImplementation((async (fn: (client: unknown) => Promise<unknown>) => fn(tx)) as never);
+
+        const resultado = await eliminarDetalleSalida("det-reversion-incompatible");
+
+        expect(resultado.ok).toBe(false);
+        expect(resultado.message).toContain("solo pueden ingresarse en bodegas de aseo");
+        expect(bloquearYValidarAcreditaciones).toHaveBeenCalledWith(tx, [
+            { bodegaId: "b1", productoIds: [1] },
+            { bodegaId: "b2", productoIds: [] }
+        ], expect.objectContaining({ validarBodegasBloqueadas: expect.any(Function) }));
+        const opcionesBloqueo = vi.mocked(bloquearYValidarAcreditaciones).mock.calls[0][2];
+        expect(() => opcionesBloqueo?.validarBodegasBloqueadas?.(new Map([
+            ["b1", { centroId: "centro-reasignado", tipo: "CLINICA", estado: true }],
+            ["b2", { centroId: "centro-1", tipo: "CLINICA", estado: true }]
+        ]))).toThrow("La bodega seleccionada ya no pertenece al centro esperado.");
+        expect(tx.stock.upsert).not.toHaveBeenCalled();
+        expect(tx.stock.update).not.toHaveBeenCalled();
+        expect(tx.ordenSalidaDetalle.delete).not.toHaveBeenCalled();
     });
 
     it("falla si la orden de traspaso carece de bodegaDestinoId registrada al intentar revertir", async () => {

@@ -25,6 +25,7 @@ import { initialActionState } from "@/shared/types/action-state";
 
 // utils
 import { toDateInputValue } from "@/shared/utils/format";
+import { esProductoCompatibleConBodega } from "@/shared/utils/compatibilidad-bodega-producto";
 
 // types
 import type { StockDisponible } from "@/modules/orden-salida/types/stock-disponible";
@@ -59,6 +60,7 @@ export function OrdenSalidaForm({
     const [lotes, setLotes] = useState<StockDisponible[]>(stocks);
     const [cargandoLotes, setCargandoLotes] = useState(false);
     const [recargas, setRecargas] = useState(0);
+    const [lineasSeleccionadas, setLineasSeleccionadas] = useState<string[]>([]);
 
     useEffect(() => {
         if (errorLotes) {
@@ -116,12 +118,20 @@ export function OrdenSalidaForm({
     const esMerma = tipoSalida.trim().toLowerCase() === "merma";
     const esTraspasoBodega = tipoSalida.trim().toLowerCase() === "a otra bodega";
     const esOtrosCentros = tipoSalida.trim().toLowerCase() === "a otros centros";
+    const hayLineasSeleccionadas = lineasSeleccionadas.length > 0;
 
     const bodegasDestinoDisponibles = useMemo(() => {
         const pool = bodegasDestino && bodegasDestino.length > 0 ? bodegasDestino : bodegas;
-        return pool.filter((b) => b.centroId === centroSeleccionado && b.id !== bodegaId && b.estado);
-    }, [bodegasDestino, bodegas, centroSeleccionado, bodegaId]);
-    const [bodegaDestinoId, setBodegaDestinoId] = useState(bodegasDestinoDisponibles[0]?.id ?? "");
+        return pool.filter(
+            (b) =>
+                hayLineasSeleccionadas &&
+                b.centroId === centroSeleccionado &&
+                b.id !== bodegaId &&
+                b.estado &&
+                lineasSeleccionadas.every((linea) => esProductoCompatibleConBodega(b.tipo, linea))
+        );
+    }, [bodegasDestino, bodegas, centroSeleccionado, bodegaId, hayLineasSeleccionadas, lineasSeleccionadas]);
+    const [bodegaDestinoId, setBodegaDestinoId] = useState("");
 
     const poolCentros = todosCentros && todosCentros.length > 0 ? todosCentros : centros;
     const otrosCentrosDisponibles = useMemo(
@@ -131,8 +141,14 @@ export function OrdenSalidaForm({
     const [centroDestinoId, setCentroDestinoId] = useState(otrosCentrosDisponibles[0]?.id ?? "");
 
     const bodegasOtrosCentrosDisponibles = useMemo(() => {
-        return bodegasDestino.filter((b) => b.centroId === centroDestinoId && b.estado);
-    }, [bodegasDestino, centroDestinoId]);
+        return bodegasDestino.filter(
+            (b) =>
+                hayLineasSeleccionadas &&
+                b.centroId === centroDestinoId &&
+                b.estado &&
+                lineasSeleccionadas.every((linea) => esProductoCompatibleConBodega(b.tipo, linea))
+        );
+    }, [bodegasDestino, centroDestinoId, hayLineasSeleccionadas, lineasSeleccionadas]);
     // Sin preseleccion: el usuario debe elegir explicitamente la bodega que recibe el prestamo.
     const [bodegaDestinoOtroCentroId, setBodegaDestinoOtroCentroId] = useState("");
 
@@ -142,13 +158,13 @@ export function OrdenSalidaForm({
     );
 
     useEffect(() => {
-        if (!bodegasDestinoDisponibles.some((b) => b.id === bodegaDestinoId)) {
-            setBodegaDestinoId(bodegasDestinoDisponibles[0]?.id ?? "");
+        if (bodegaDestinoId && !bodegasDestinoDisponibles.some((b) => b.id === bodegaDestinoId)) {
+            setBodegaDestinoId("");
         }
     }, [bodegasDestinoDisponibles, bodegaDestinoId]);
 
     useEffect(() => {
-        if (!bodegasOtrosCentrosDisponibles.some((b) => b.id === bodegaDestinoOtroCentroId)) {
+        if (bodegaDestinoOtroCentroId && !bodegasOtrosCentrosDisponibles.some((b) => b.id === bodegaDestinoOtroCentroId)) {
             setBodegaDestinoOtroCentroId("");
         }
     }, [bodegasOtrosCentrosDisponibles, bodegaDestinoOtroCentroId]);
@@ -270,9 +286,13 @@ export function OrdenSalidaForm({
                         value={bodegaDestinoId}
                         onChange={(event) => setBodegaDestinoId(event.currentTarget.value)}
                     >
-                        {bodegasDestinoDisponibles.length === 0 && (
-                            <option value="">No hay otras bodegas en este centro</option>
-                        )}
+                        <option value="">
+                            {bodegasDestinoDisponibles.length === 0
+                                ? hayLineasSeleccionadas
+                                    ? "No hay destinos compatibles con los productos seleccionados"
+                                    : "Seleccione productos primero"
+                                : "Seleccione la bodega destino"}
+                        </option>
                         {bodegasDestinoDisponibles.map((bodega) => (
                             <option key={bodega.id} value={bodega.id}>
                                 {bodega.nombre}
@@ -325,7 +345,9 @@ export function OrdenSalidaForm({
                         >
                             <option value="">
                                 {bodegasOtrosCentrosDisponibles.length === 0
-                                    ? "No hay bodegas disponibles en este centro"
+                                    ? hayLineasSeleccionadas
+                                        ? "No hay destinos compatibles con los productos seleccionados"
+                                        : "Seleccione productos primero"
                                     : "Seleccione la bodega destino"}
                             </option>
                             {bodegasOtrosCentrosDisponibles.map((bodega) => (
@@ -390,7 +412,12 @@ export function OrdenSalidaForm({
                 {cargandoLotes ? (
                     <p className="text-sm text-muted-foreground">Cargando lotes de la bodega…</p>
                 ) : null}
-                <OrdenSalidaDetallesField bodegaId={bodegaId} stocks={lotes} tipoSalida={tipoSalida} />
+                <OrdenSalidaDetallesField
+                    bodegaId={bodegaId}
+                    stocks={lotes}
+                    tipoSalida={tipoSalida}
+                    onLineasSeleccionadasChange={setLineasSeleccionadas}
+                />
             </div>
             {state.ok && state.id && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 md:col-span-3">
