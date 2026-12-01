@@ -1,7 +1,10 @@
 import type { Prisma, TipoBodega } from "@prisma/client";
 
 // lib
-import { bloquearBodegasPorId } from "@/shared/lib/compatibilidad-stock-transaccional";
+import {
+    bloquearBodegasPorId,
+    bloquearCentroPorId
+} from "@/shared/lib/compatibilidad-stock-transaccional";
 
 // utils
 import {
@@ -21,6 +24,13 @@ export async function actualizarBodegaTransaccional(
     tx: Prisma.TransactionClient,
     input: ActualizarBodegaTransaccionalInput
 ): Promise<void> {
+    if (input.estado) {
+        const centro = await bloquearCentroPorId(tx, input.centroId);
+        if (!centro.estado) {
+            throw new Error("No se puede crear ni activar una bodega mientras el centro de salud esté inactivo.");
+        }
+    }
+
     const bodegasBloqueadas = await bloquearBodegasPorId(tx, [input.id], { permitirInactivas: true });
     const bodegaBloqueada = bodegasBloqueadas.get(input.id);
 

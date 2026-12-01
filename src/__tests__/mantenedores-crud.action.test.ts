@@ -4,7 +4,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as authLib from "@/shared/lib/auth";
 import { prisma } from "@/shared/lib/prisma";
 import { AuditLogger } from "@/shared/lib/logger";
-import { bloquearBodegasPorId } from "@/shared/lib/compatibilidad-stock-transaccional";
+import {
+    bloquearBodegasPorId,
+    bloquearCentroPorId
+} from "@/shared/lib/compatibilidad-stock-transaccional";
 
 // actions
 import {
@@ -34,7 +37,8 @@ vi.mock("@/shared/lib/auth", async (importOriginal) => {
 
 vi.mock("@/shared/lib/logger", () => ({ AuditLogger: { log: vi.fn() } }));
 vi.mock("@/shared/lib/compatibilidad-stock-transaccional", () => ({
-    bloquearBodegasPorId: vi.fn()
+    bloquearBodegasPorId: vi.fn(),
+    bloquearCentroPorId: vi.fn()
 }));
 
 vi.mock("@/shared/lib/prisma", () => ({
@@ -96,6 +100,13 @@ describe("Mantenedores CRUD - Server Actions", () => {
         vi.clearAllMocks();
         vi.mocked(authLib.requireSessionUser).mockResolvedValue(adminUser);
         vi.mocked(prisma.centro.findUnique).mockResolvedValue({ estado: true } as never);
+        vi.mocked(bloquearCentroPorId).mockImplementation(async () => {
+            const centro = await prisma.centro.findUnique({ where: { id: "centro-bloqueado" } });
+            if (!centro) {
+                throw new Error("El centro de salud no existe.");
+            }
+            return { estado: centro.estado };
+        });
     });
 
     describe("Centro CRUD", () => {
@@ -186,6 +197,49 @@ describe("Mantenedores CRUD - Server Actions", () => {
             expect(prisma.centro.update).not.toHaveBeenCalled();
         });
 
+        it("editarCentro: bloquea el centro antes de validar y desactivarlo en la misma transacción", async () => {
+            const operaciones: string[] = [];
+            const tx = {
+                bodega: { count: vi.fn(async () => 0) },
+                usuario: { count: vi.fn(async () => 0) },
+                centro: {
+                    update: vi.fn(async () => {
+                        operaciones.push("actualizar centro");
+                        return { id: "c-1" };
+                    })
+                }
+            };
+            vi.mocked(prisma.centro.findUnique).mockResolvedValue({
+                id: "c-1",
+                nombre: "CESFAM Barón",
+                estado: true
+            } as never);
+            vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback) => {
+                operaciones.push("iniciar transacción");
+                const resultado = await callback(tx as never);
+                operaciones.push("finalizar transacción");
+                return resultado;
+            });
+            vi.mocked(bloquearCentroPorId).mockImplementationOnce(async () => {
+                operaciones.push("bloquear centro");
+                return { estado: true };
+            });
+
+            const fd = new FormData();
+            fd.set("id", "c-1");
+            fd.set("nombre", "CESFAM Barón Renombrado");
+
+            const res = await editarCentro(initialActionState, fd);
+
+            expect(res.ok).toBe(true);
+            expect(operaciones).toEqual([
+                "iniciar transacción",
+                "bloquear centro",
+                "actualizar centro",
+                "finalizar transacción"
+            ]);
+        });
+
         it("toggleEstadoCentro: activa centro inactivo sin restricciones", async () => {
             vi.mocked(prisma.centro.findUnique).mockResolvedValue({
                 id: "c-inactivo",
@@ -226,6 +280,57 @@ describe("Mantenedores CRUD - Server Actions", () => {
             const res = await toggleEstadoCentro(initialActionState, fd);
             expect(res.ok).toBe(false);
             expect(res.message).toContain("contiene 1 bodega(s) activa(s)");
+        });
+
+        it("toggleEstadoCentro: bloquea el centro y valida dependencias dentro de la misma transacción", async () => {
+            const operaciones: string[] = [];
+            const tx = {
+                bodega: {
+                    count: vi.fn(async () => {
+                        operaciones.push("contar bodegas");
+                        return 0;
+                    })
+                },
+                usuario: {
+                    count: vi.fn(async () => {
+                        operaciones.push("contar usuarios");
+                        return 0;
+                    })
+                },
+                centro: {
+                    update: vi.fn(async () => {
+                        operaciones.push("desactivar centro");
+                        return { id: "c-1", estado: false };
+                    })
+                }
+            };
+            vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback) => {
+                operaciones.push("iniciar transacción");
+                const resultado = await callback(tx as never);
+                operaciones.push("finalizar transacción");
+                return resultado;
+            });
+            vi.mocked(bloquearCentroPorId).mockImplementationOnce(async (txRecibida) => {
+                expect(txRecibida).toBe(tx);
+                operaciones.push("bloquear centro");
+                return { estado: true };
+            });
+
+            const fd = new FormData();
+            fd.set("id", "c-1");
+            fd.set("estado", "false");
+
+            const res = await toggleEstadoCentro(initialActionState, fd);
+
+            expect(res.ok).toBe(true);
+            expect(operaciones).toEqual([
+                "iniciar transacción",
+                "bloquear centro",
+                "contar bodegas",
+                "contar usuarios",
+                "desactivar centro",
+                "finalizar transacción"
+            ]);
         });
 
         it("rechaza usuarios no R01 en operaciones de Centro", async () => {
@@ -279,6 +384,45 @@ describe("Mantenedores CRUD - Server Actions", () => {
                     entidadId: "b-nueva"
                 })
             );
+        });
+
+        it("crearBodega: bloquea y valida el centro antes de crear dentro de la misma transacción", async () => {
+            const operaciones: string[] = [];
+            const tx = {
+                bodega: {
+                    create: vi.fn(async () => {
+                        operaciones.push("crear bodega");
+                        return { id: "b-nueva" };
+                    })
+                }
+            };
+            vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback) => {
+                operaciones.push("iniciar transacción");
+                const resultado = await callback(tx as never);
+                operaciones.push("finalizar transacción");
+                return resultado;
+            });
+            vi.mocked(bloquearCentroPorId).mockImplementationOnce(async (txRecibida) => {
+                expect(txRecibida).toBe(tx);
+                operaciones.push("bloquear centro");
+                return { estado: true };
+            });
+
+            const fd = new FormData();
+            fd.set("nombre", "Bodega Vacunatorio");
+            fd.set("centroId", "c-1");
+            fd.set("tipo", "CLINICA");
+            fd.set("estado", "on");
+
+            const res = await crearBodega(initialActionState, fd);
+
+            expect(res.ok).toBe(true);
+            expect(operaciones).toEqual([
+                "iniciar transacción",
+                "bloquear centro",
+                "crear bodega",
+                "finalizar transacción"
+            ]);
         });
 
         it("crearBodega: rechaza un centro inexistente", async () => {

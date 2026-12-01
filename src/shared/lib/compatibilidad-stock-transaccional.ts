@@ -12,6 +12,31 @@ export interface BodegaBloqueada {
     estado: boolean;
 }
 
+export interface CentroBloqueado {
+    estado: boolean;
+}
+
+export async function bloquearCentroPorId(
+    tx: Prisma.TransactionClient,
+    centroId: string
+): Promise<CentroBloqueado> {
+    const centros = await tx.$queryRaw<Array<{ estado: boolean | number }>>(
+        Prisma.sql`
+            SELECT \`Estado\` AS estado
+            FROM \`Centro\`
+            WHERE \`ID_Centro\` = ${centroId}
+            FOR UPDATE
+        `
+    );
+    const centro = centros[0];
+
+    if (!centro) {
+        throw new Error("El centro de salud no existe.");
+    }
+
+    return { estado: Boolean(centro.estado) };
+}
+
 type ProductoConLinea = {
     linea: string;
 };

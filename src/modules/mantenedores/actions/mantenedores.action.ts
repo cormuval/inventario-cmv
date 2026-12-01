@@ -11,6 +11,7 @@ import { ROL_ADMINISTRADOR } from "@/config/auth";
 import { puedeAdministrar, requireSessionUser } from "@/shared/lib/auth";
 import { AuditLogger } from "@/shared/lib/logger";
 import { prisma } from "@/shared/lib/prisma";
+import { bloquearCentroPorId } from "@/shared/lib/compatibilidad-stock-transaccional";
 
 // schemas
 import {
@@ -89,29 +90,6 @@ export async function editarCentro(prevState: ActionState, formData: FormData): 
             return { ok: false, message: "Centro no encontrado." };
         }
 
-        // Regla R-02: Bloqueo preventivo al desactivar Centro
-        if (previo.estado && !parsed.estado) {
-            const bodegasActivas = await prisma.bodega.count({
-                where: { centroId: parsed.id, estado: true }
-            });
-            if (bodegasActivas > 0) {
-                return {
-                    ok: false,
-                    message: `No se puede desactivar el centro porque contiene ${bodegasActivas} bodega(s) activa(s). Desactívelas primero.`
-                };
-            }
-
-            const usuariosActivos = await prisma.usuario.count({
-                where: { centroId: parsed.id, estado: true }
-            });
-            if (usuariosActivos > 0) {
-                return {
-                    ok: false,
-                    message: `No se puede desactivar el centro porque contiene ${usuariosActivos} usuario(s) activo(s). Reasígnelos o desactívelos primero.`
-                };
-            }
-        }
-
         const cambios: Record<string, { antes: unknown; despues: unknown }> = {};
         if (previo.nombre !== parsed.nombre) {
             cambios.nombre = { antes: previo.nombre, despues: parsed.nombre };
@@ -120,12 +98,33 @@ export async function editarCentro(prevState: ActionState, formData: FormData): 
             cambios.estado = { antes: previo.estado, despues: parsed.estado };
         }
 
-        await prisma.centro.update({
-            where: { id: parsed.id },
-            data: {
-                nombre: parsed.nombre,
-                estado: parsed.estado
+        await prisma.$transaction(async (tx) => {
+            const centro = await bloquearCentroPorId(tx, parsed.id);
+
+            // Regla R-02: Bloqueo preventivo al desactivar Centro
+            if (centro.estado && !parsed.estado) {
+                const bodegasActivas = await tx.bodega.count({
+                    where: { centroId: parsed.id, estado: true }
+                });
+                if (bodegasActivas > 0) {
+                    throw new Error(`No se puede desactivar el centro porque contiene ${bodegasActivas} bodega(s) activa(s). Desactívelas primero.`);
+                }
+
+                const usuariosActivos = await tx.usuario.count({
+                    where: { centroId: parsed.id, estado: true }
+                });
+                if (usuariosActivos > 0) {
+                    throw new Error(`No se puede desactivar el centro porque contiene ${usuariosActivos} usuario(s) activo(s). Reasígnelos o desactívelos primero.`);
+                }
             }
+
+            await tx.centro.update({
+                where: { id: parsed.id },
+                data: {
+                    nombre: parsed.nombre,
+                    estado: parsed.estado
+                }
+            });
         });
 
         await AuditLogger.log({
@@ -162,39 +161,31 @@ export async function toggleEstadoCentro(prevState: ActionState, formData: FormD
         const estadoRaw = formData.get("estado");
         const nuevoEstado = estadoRaw === "true" || estadoRaw === "on";
 
-        const previo = await prisma.centro.findUnique({
-            where: { id }
-        });
-        if (!previo) {
-            return { ok: false, message: "Centro no encontrado." };
-        }
+        const previo = await prisma.$transaction(async (tx) => {
+            const centro = await bloquearCentroPorId(tx, id);
 
-        // Regla R-02: Bloqueo preventivo al desactivar Centro
-        if (!nuevoEstado) {
-            const bodegasActivas = await prisma.bodega.count({
-                where: { centroId: id, estado: true }
-            });
-            if (bodegasActivas > 0) {
-                return {
-                    ok: false,
-                    message: `No se puede desactivar el centro porque contiene ${bodegasActivas} bodega(s) activa(s). Desactívelas primero.`
-                };
+            // Regla R-02: Bloqueo preventivo al desactivar Centro
+            if (!nuevoEstado) {
+                const bodegasActivas = await tx.bodega.count({
+                    where: { centroId: id, estado: true }
+                });
+                if (bodegasActivas > 0) {
+                    throw new Error(`No se puede desactivar el centro porque contiene ${bodegasActivas} bodega(s) activa(s). Desactívelas primero.`);
+                }
+
+                const usuariosActivos = await tx.usuario.count({
+                    where: { centroId: id, estado: true }
+                });
+                if (usuariosActivos > 0) {
+                    throw new Error(`No se puede desactivar el centro porque contiene ${usuariosActivos} usuario(s) activo(s). Reasígnelos o desactívelos primero.`);
+                }
             }
 
-            const usuariosActivos = await prisma.usuario.count({
-                where: { centroId: id, estado: true }
+            await tx.centro.update({
+                where: { id },
+                data: { estado: nuevoEstado }
             });
-            if (usuariosActivos > 0) {
-                return {
-                    ok: false,
-                    message: `No se puede desactivar el centro porque contiene ${usuariosActivos} usuario(s) activo(s). Reasígnelos o desactívelos primero.`
-                };
-            }
-        }
-
-        await prisma.centro.update({
-            where: { id },
-            data: { estado: nuevoEstado }
+            return centro;
         });
 
         await AuditLogger.log({
@@ -231,8 +222,13 @@ export async function crearBodega(prevState: ActionState, formData: FormData): P
             tipo: formData.get("tipo"),
             estado: formData.get("estado") === "on" || formData.get("estado") === "true"
         });
-        await validarCentroActivo(parsed.centroId);
-        const bodega = await prisma.bodega.create({ data: parsed });
+        const bodega = await prisma.$transaction(async (tx) => {
+            const centro = await bloquearCentroPorId(tx, parsed.centroId);
+            if (!centro.estado) {
+                throw new Error("No se puede crear ni activar una bodega mientras el centro de salud esté inactivo.");
+            }
+            return tx.bodega.create({ data: parsed });
+        });
         await AuditLogger.log({
             usuarioId,
             centroId: parsed.centroId,
@@ -271,10 +267,6 @@ export async function editarBodega(prevState: ActionState, formData: FormData): 
 
         if (parsed.centroId !== previo.centroId) {
             return { ok: false, message: "No se puede cambiar una bodega a otro centro de salud." };
-        }
-
-        if (parsed.estado) {
-            await validarCentroActivo(previo.centroId);
         }
 
         // Regla R-03: Bloqueo preventivo al desactivar bodega con stock disponible positivo
@@ -358,10 +350,6 @@ export async function toggleEstadoBodega(prevState: ActionState, formData: FormD
             return { ok: false, message: "Bodega no encontrada." };
         }
 
-        if (nuevoEstado) {
-            await validarCentroActivo(previo.centroId);
-        }
-
         // Regla R-03: Bloqueo preventivo al desactivar bodega
         if (!nuevoEstado) {
             const stockPositivo = await prisma.stock.findFirst({
@@ -375,10 +363,23 @@ export async function toggleEstadoBodega(prevState: ActionState, formData: FormD
             }
         }
 
-        await prisma.bodega.update({
-            where: { id },
-            data: { estado: nuevoEstado }
-        });
+        if (nuevoEstado) {
+            await prisma.$transaction(async (tx) => {
+                const centro = await bloquearCentroPorId(tx, previo.centroId);
+                if (!centro.estado) {
+                    throw new Error("No se puede crear ni activar una bodega mientras el centro de salud esté inactivo.");
+                }
+                await tx.bodega.update({
+                    where: { id },
+                    data: { estado: true }
+                });
+            });
+        } else {
+            await prisma.bodega.update({
+                where: { id },
+                data: { estado: false }
+            });
+        }
 
         await AuditLogger.log({
             usuarioId: user.id,
@@ -540,20 +541,6 @@ async function validarBodegasDelCentro(bodegaIds: string[], centroId: string): P
         throw new Error("Una o más bodegas no están activas o no pertenecen al centro seleccionado.");
     }
     return unicas;
-}
-
-async function validarCentroActivo(centroId: string): Promise<void> {
-    const centro = await prisma.centro.findUnique({
-        where: { id: centroId },
-        select: { estado: true }
-    });
-
-    if (!centro) {
-        throw new Error("El centro de salud no existe.");
-    }
-    if (!centro.estado) {
-        throw new Error("No se puede crear ni activar una bodega mientras el centro de salud esté inactivo.");
-    }
 }
 
 /** Mensaje por entidad cuando Prisma rechaza un valor duplicado (restriccion unica, codigo P2002). */
