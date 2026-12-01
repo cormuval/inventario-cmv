@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 // lib
 import {
     bloquearBodegasPorId,
+    bloquearCentroPorId,
     bloquearYValidarAcreditaciones,
     validarCentrosBodegasBloqueadas
 } from "@/shared/lib/compatibilidad-stock-transaccional";
@@ -34,6 +35,25 @@ function obtenerConsulta(queryRaw: ReturnType<typeof vi.fn>, indice: number): Co
 }
 
 describe("compatibilidad de stock transaccional", () => {
+    it("bloquea el centro por ID y normaliza su estado", async () => {
+        const { tx, queryRaw } = crearTransaccion([{ estado: 1 }]);
+
+        await expect(bloquearCentroPorId(tx, "centro-a")).resolves.toEqual({ estado: true });
+
+        const consulta = obtenerConsulta(queryRaw, 0);
+        expect(consulta.strings.join("?").trim()).toMatch(/FOR UPDATE$/);
+        expect(consulta.strings.join("?")).not.toContain("centro-a");
+        expect(consulta.values).toEqual(["centro-a"]);
+    });
+
+    it("rechaza cuando el centro que se intenta bloquear no existe", async () => {
+        const { tx } = crearTransaccion([]);
+
+        await expect(bloquearCentroPorId(tx, "centro-ausente")).rejects.toThrow(
+            "El centro de salud no existe."
+        );
+    });
+
     it("bloquea una sola vez las bodegas deduplicadas y ordenadas mediante parámetros", async () => {
         const { tx, queryRaw } = crearTransaccion([
             { id: "bodega-a", centroId: "centro-a", tipo: "CLINICA", estado: true },

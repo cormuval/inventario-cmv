@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
+import type { TipoBodega } from "@prisma/client";
 
 // components
 import { Button } from "@/shared/components/ui/button";
@@ -10,6 +11,7 @@ import { Input } from "@/shared/components/ui/input";
 
 // utils
 import { esLoteCaducado } from "@/modules/stock/utils/movimientos";
+import { esProductoCompatibleConBodega } from "@/shared/utils/compatibilidad-bodega-producto";
 import { formatDate, toDateInputValue } from "@/shared/utils/format";
 
 // types
@@ -29,6 +31,7 @@ interface OrdenSalidaDetallesFieldProps {
     bodegaId: string;
     stocks: StockDisponible[];
     tipoSalida?: string;
+    tipoBodegaDestino?: TipoBodega;
     onLineasSeleccionadasChange?: (lineas: string[]) => void;
 }
 
@@ -36,6 +39,7 @@ export function OrdenSalidaDetallesField({
     bodegaId,
     stocks,
     tipoSalida = "Consumo Interno",
+    tipoBodegaDestino,
     onLineasSeleccionadasChange
 }: OrdenSalidaDetallesFieldProps): React.ReactElement {
     const [nextId, setNextId] = useState(2);
@@ -53,9 +57,12 @@ export function OrdenSalidaDetallesField({
             if (!esMerma && esLoteCaducado(stock.fechaCaducidad)) {
                 return false;
             }
+            if (tipoBodegaDestino && !esProductoCompatibleConBodega(tipoBodegaDestino, stock.producto.linea)) {
+                return false;
+            }
             return true;
         });
-    }, [bodegaId, stocks, esMerma]);
+    }, [bodegaId, stocks, esMerma, tipoBodegaDestino]);
 
     const opciones = useMemo(() => stocksFiltrados.map((stock) => {
         const fechaFormat = toDateInputValue(stock.fechaCaducidad);
@@ -75,7 +82,7 @@ export function OrdenSalidaDetallesField({
     useEffect(() => {
         setNextId(2);
         setDetalles([crearDetalleInicial(1)]);
-    }, [bodegaId, esMerma]);
+    }, [bodegaId, esMerma, tipoBodegaDestino]);
 
     useEffect(() => {
         const lineas = Array.from(new Set(
@@ -175,7 +182,11 @@ export function OrdenSalidaDetallesField({
                 </div>
             ))}
             {stocksFiltrados.length === 0 && (
-                <p className="text-sm text-muted-foreground">No hay stock disponible para la bodega seleccionada.</p>
+                <p className="text-sm text-muted-foreground">
+                    {tipoBodegaDestino
+                        ? "No hay stock compatible con la bodega de destino seleccionada."
+                        : "No hay stock disponible para la bodega seleccionada."}
+                </p>
             )}
         </div>
     );

@@ -2,8 +2,8 @@
 
 import * as React from "react";
 import { useMemo, useState, useTransition } from "react";
-import type { Centro } from "@prisma/client";
-import { Edit2, Plus, Power, Search } from "lucide-react";
+import type { Bodega, Centro } from "@prisma/client";
+import { Edit2, Plus, Power, Search, Settings2 } from "lucide-react";
 import { toast } from "sonner";
 
 // actions
@@ -22,9 +22,11 @@ import { initialActionState } from "@/shared/types/action-state";
 
 interface CentrosTablaProps {
     centros: Centro[];
+    bodegas: Bodega[];
+    onAdministrar: (centroId: string) => void;
 }
 
-export function CentrosTabla({ centros }: CentrosTablaProps): React.ReactElement {
+export function CentrosTabla({ centros, bodegas, onAdministrar }: CentrosTablaProps): React.ReactElement {
     const [busqueda, setBusqueda] = useState("");
     const [filtroEstado, setFiltroEstado] = useState<"todos" | "activos" | "inactivos">("todos");
     const [modalAbierto, setModalAbierto] = useState(false);
@@ -108,14 +110,15 @@ export function CentrosTabla({ centros }: CentrosTablaProps): React.ReactElement
                     <thead>
                         <tr>
                             <Th>Nombre</Th>
+                            <Th className="w-24">Bodegas</Th>
                             <Th className="w-32">Estado</Th>
-                            <Th className="w-28 text-right">Acciones</Th>
+                            <Th className="w-36 text-right">Acciones</Th>
                         </tr>
                     </thead>
                     <tbody>
                         {centrosFiltrados.length === 0 ? (
                             <tr>
-                                <Td colSpan={3} className="text-center py-8 text-muted-foreground">
+                                <Td colSpan={4} className="text-center py-8 text-muted-foreground">
                                     No se encontraron centros de salud.
                                 </Td>
                             </tr>
@@ -123,6 +126,7 @@ export function CentrosTabla({ centros }: CentrosTablaProps): React.ReactElement
                             centrosFiltrados.map((centro) => (
                                 <tr key={centro.id} className="hover:bg-muted/40 transition-colors">
                                     <Td className="font-medium">{centro.nombre}</Td>
+                                    <Td>{bodegas.filter((bodega) => bodega.centroId === centro.id).length}</Td>
                                     <Td>
                                         <Badge tone={centro.estado ? "success" : "muted"}>
                                             {centro.estado ? "Activo" : "Inactivo"}
@@ -130,6 +134,16 @@ export function CentrosTabla({ centros }: CentrosTablaProps): React.ReactElement
                                     </Td>
                                     <Td className="text-right">
                                         <div className="flex items-center justify-end gap-1">
+                                            <Button
+                                                variant="ghost"
+                                                size="sm"
+                                                className="h-8 w-8 p-0"
+                                                onClick={() => onAdministrar(centro.id)}
+                                                title="Administrar centro y bodegas"
+                                                aria-label={`Administrar ${centro.nombre}`}
+                                            >
+                                                <Settings2 className="h-4 w-4 text-primary" />
+                                            </Button>
                                             <Button
                                                 variant="ghost"
                                                 size="sm"

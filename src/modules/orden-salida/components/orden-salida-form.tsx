@@ -54,12 +54,14 @@ export function OrdenSalidaForm({
     puedeFiltrarCentro?: boolean;
 }): React.ReactElement {
     const [state, formAction] = useActionState(crearOrdenSalida, initialActionState);
+    const [fecha, setFecha] = useState(toDateInputValue());
     const [centroSeleccionado, setCentroSeleccionado] = useState(centroId ?? centros[0]?.id ?? "");
     const bodegasFiltradas = bodegas.filter((bodega) => bodega.centroId === centroSeleccionado);
     const [bodegaId, setBodegaId] = useState(bodegaIdProp ?? bodegasFiltradas[0]?.id ?? "");
     const [lotes, setLotes] = useState<StockDisponible[]>(stocks);
     const [cargandoLotes, setCargandoLotes] = useState(false);
     const [recargas, setRecargas] = useState(0);
+    const [resetKey, setResetKey] = useState(0);
     const [lineasSeleccionadas, setLineasSeleccionadas] = useState<string[]>([]);
 
     useEffect(() => {
@@ -70,6 +72,7 @@ export function OrdenSalidaForm({
 
     useEffect(() => {
         if (state.ok) {
+            setFecha(toDateInputValue());
             setRecargas((actual) => actual + 1);
         }
     }, [state]);
@@ -143,14 +146,23 @@ export function OrdenSalidaForm({
     const bodegasOtrosCentrosDisponibles = useMemo(() => {
         return bodegasDestino.filter(
             (b) =>
-                hayLineasSeleccionadas &&
                 b.centroId === centroDestinoId &&
-                b.estado &&
-                lineasSeleccionadas.every((linea) => esProductoCompatibleConBodega(b.tipo, linea))
+                b.estado
         );
-    }, [bodegasDestino, centroDestinoId, hayLineasSeleccionadas, lineasSeleccionadas]);
+    }, [bodegasDestino, centroDestinoId]);
     // Sin preseleccion: el usuario debe elegir explicitamente la bodega que recibe el prestamo.
     const [bodegaDestinoOtroCentroId, setBodegaDestinoOtroCentroId] = useState("");
+    const bodegaDestinoOtroCentro = useMemo(
+        () => bodegasOtrosCentrosDisponibles.find((bodega) => bodega.id === bodegaDestinoOtroCentroId),
+        [bodegasOtrosCentrosDisponibles, bodegaDestinoOtroCentroId]
+    );
+    const detalleIntercentrosHabilitado = fecha.length > 0
+        && tipoSalida.length > 0
+        && centroSeleccionado.length > 0
+        && bodegaId.length > 0
+        && centroDestinoId.length > 0
+        && bodegaDestinoOtroCentroId.length > 0
+        && Boolean(bodegaDestinoOtroCentro);
 
     const { consumo: opcionesConsumo, merma: opcionesMerma } = useMemo(
         () => clasificarUnidadesSalida(unidades),
@@ -180,6 +192,26 @@ export function OrdenSalidaForm({
         setCentroSeleccionado(nuevoCentroId);
         const disponibles = bodegas.filter((b) => b.centroId === nuevoCentroId);
         setBodegaId(disponibles[0]?.id ?? "");
+        setResetKey((actual) => actual + 1);
+    }
+
+    function cambiarBodegaOrigen(nuevaBodegaId: string): void {
+        setBodegaId(nuevaBodegaId);
+        setResetKey((actual) => actual + 1);
+    }
+
+    function cambiarTipoSalida(nuevoTipoSalida: string): void {
+        if (esOtrosCentros && nuevoTipoSalida.trim().toLowerCase() !== "a otros centros") {
+            setBodegaDestinoOtroCentroId("");
+            setLineasSeleccionadas([]);
+            setResetKey((actual) => actual + 1);
+        }
+        setTipoSalida(nuevoTipoSalida);
+    }
+
+    function cambiarBodegaDestinoOtroCentro(nuevaBodegaId: string): void {
+        setBodegaDestinoOtroCentroId(nuevaBodegaId);
+        setResetKey((actual) => actual + 1);
     }
 
     return (
@@ -220,7 +252,13 @@ export function OrdenSalidaForm({
             )}
             <label className="space-y-1 text-sm">
                 <span>Fecha</span>
-                <Input type="date" name="fecha" defaultValue={toDateInputValue()} required />
+                <Input
+                    type="date"
+                    name="fecha"
+                    value={fecha}
+                    onChange={(event) => setFecha(event.currentTarget.value)}
+                    required
+                />
             </label>
             <label className="space-y-1 text-sm">
                 <span>Centro</span>
@@ -252,7 +290,7 @@ export function OrdenSalidaForm({
                     name="bodegaId"
                     required
                     value={bodegaId}
-                    onChange={(event) => setBodegaId(event.currentTarget.value)}
+                    onChange={(event) => cambiarBodegaOrigen(event.currentTarget.value)}
                 >
                     {bodegasFiltradas.length === 0 && <option value="">Sin bodegas disponibles</option>}
                     {bodegasFiltradas.map((bodega) => (
@@ -268,7 +306,7 @@ export function OrdenSalidaForm({
                     name="tipoSalida"
                     required
                     value={tipoSalida}
-                    onChange={(event) => setTipoSalida(event.currentTarget.value)}
+                    onChange={(event) => cambiarTipoSalida(event.currentTarget.value)}
                 >
                     {TIPOS_SALIDA.map((tipo) => (
                         <option key={tipo} value={tipo}>
@@ -341,13 +379,11 @@ export function OrdenSalidaForm({
                             name="bodegaDestinoId"
                             required
                             value={bodegaDestinoOtroCentroId}
-                            onChange={(event) => setBodegaDestinoOtroCentroId(event.currentTarget.value)}
+                            onChange={(event) => cambiarBodegaDestinoOtroCentro(event.currentTarget.value)}
                         >
                             <option value="">
                                 {bodegasOtrosCentrosDisponibles.length === 0
-                                    ? hayLineasSeleccionadas
-                                        ? "No hay destinos compatibles con los productos seleccionados"
-                                        : "Seleccione productos primero"
+                                    ? "No hay bodegas disponibles para el centro seleccionado"
                                     : "Seleccione la bodega destino"}
                             </option>
                             {bodegasOtrosCentrosDisponibles.map((bodega) => (
@@ -412,12 +448,20 @@ export function OrdenSalidaForm({
                 {cargandoLotes ? (
                     <p className="text-sm text-muted-foreground">Cargando lotes de la bodega…</p>
                 ) : null}
-                <OrdenSalidaDetallesField
-                    bodegaId={bodegaId}
-                    stocks={lotes}
-                    tipoSalida={tipoSalida}
-                    onLineasSeleccionadasChange={setLineasSeleccionadas}
-                />
+                {esOtrosCentros && !detalleIntercentrosHabilitado ? (
+                    <div className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">
+                        Complete fecha, tipo de salida, centro de destino y bodega de destino para agregar productos.
+                    </div>
+                ) : (
+                    <OrdenSalidaDetallesField
+                        key={resetKey}
+                        bodegaId={bodegaId}
+                        stocks={lotes}
+                        tipoSalida={tipoSalida}
+                        tipoBodegaDestino={esOtrosCentros ? bodegaDestinoOtroCentro?.tipo : undefined}
+                        onLineasSeleccionadasChange={setLineasSeleccionadas}
+                    />
+                )}
             </div>
             {state.ok && state.id && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 md:col-span-3">

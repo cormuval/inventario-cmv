@@ -21,14 +21,14 @@ import { initialActionState } from "@/shared/types/action-state";
 
 interface BodegaFormModalProps {
     bodega?: (Bodega & { centro?: Centro | null }) | null;
-    centros: Centro[];
+    centro: Centro;
     isOpen: boolean;
     onClose: () => void;
 }
 
 export function BodegaFormModal({
     bodega,
-    centros,
+    centro,
     isOpen,
     onClose
 }: BodegaFormModalProps): React.ReactElement | null {
@@ -84,6 +84,7 @@ export function BodegaFormModal({
 
                 <form action={formAction} className="space-y-4 pt-4">
                     {esEdicion && bodega && <input type="hidden" name="id" value={bodega.id} />}
+                    <input type="hidden" name="centroId" value={centro.id} />
 
                     <div className="space-y-1 text-sm">
                         <label htmlFor="nombre-bodega" className="font-medium">
@@ -99,21 +100,8 @@ export function BodegaFormModal({
                     </div>
 
                     <div className="space-y-1 text-sm">
-                        <label htmlFor="centro-bodega" className="font-medium">
-                            Centro de salud asignado *
-                        </label>
-                        <Select
-                            id="centro-bodega"
-                            name="centroId"
-                            required
-                            defaultValue={bodega?.centroId ?? centros[0]?.id ?? ""}
-                        >
-                            {centros.map((centro) => (
-                                <option key={centro.id} value={centro.id}>
-                                    {centro.nombre}
-                                </option>
-                            ))}
-                        </Select>
+                        <span className="font-medium">Centro de salud</span>
+                        <p className="text-muted-foreground">{centro.nombre}</p>
                     </div>
 
                     <div className="space-y-1 text-sm">
@@ -137,6 +125,7 @@ export function BodegaFormModal({
                             name="estado"
                             value="true"
                             defaultChecked={bodega ? bodega.estado : true}
+                            disabled={!centro.estado}
                             className="rounded border-input text-primary focus:ring-primary"
                         />
                         <span className="font-medium">Bodega Activa</span>
