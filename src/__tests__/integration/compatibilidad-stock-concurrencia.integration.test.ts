@@ -54,8 +54,8 @@ interface ResultadoCompetencia<TPrimary, TSecondary> {
 }
 
 interface LockWaitEvidence {
-    requestingConnectionId: string;
-    blockingConnectionId: string;
+    requestingThreadId: string;
+    blockingThreadId: string;
     requestingTransactionId: string;
     blockingTransactionId: string;
     objectSchema: string;
@@ -66,8 +66,8 @@ interface LockWaitEvidence {
 }
 
 type LockWaitEsperado =
-    | { requestingConnectionId: string; blockingConnectionId: string }
-    | { connectionIds: readonly [string, string] };
+    | { requestingThreadId: string; blockingThreadId: string }
+    | { threadIds: readonly [string, string] };
 
 function deferred<T>(): Deferred<T> {
     let resolve!: Deferred<T>["resolve"];
@@ -80,24 +80,28 @@ function deferred<T>(): Deferred<T> {
     return { promise, resolve, reject };
 }
 
-async function obtenerConnectionId(tx: Prisma.TransactionClient): Promise<string> {
-    const rows = await tx.$queryRaw<Array<{ connectionId: bigint }>>(
-        Prisma.sql`SELECT CONNECTION_ID() AS connectionId`
+async function obtenerThreadId(tx: Prisma.TransactionClient): Promise<string> {
+    const rows = await tx.$queryRaw<Array<{ threadId: bigint }>>(
+        Prisma.sql`
+            SELECT THREAD_ID AS threadId
+            FROM performance_schema.threads
+            WHERE PROCESSLIST_ID = CONNECTION_ID()
+        `
     );
-    const connectionId = rows[0]?.connectionId;
+    const threadId = rows[0]?.threadId;
 
-    if (connectionId === undefined) {
-        throw new Error("MySQL no devolvió CONNECTION_ID() para la transacción de integración.");
+    if (threadId === undefined) {
+        throw new Error("MySQL no devolvió THREAD_ID para la transacción de integración.");
     }
 
-    return String(connectionId);
+    return String(threadId);
 }
 
 async function consultarLockWaitsProteccionStock(observerClient: PrismaClient): Promise<LockWaitEvidence[]> {
     return observerClient.$queryRaw<LockWaitEvidence[]>(Prisma.sql`
         SELECT
-            CAST(requestingThread.PROCESSLIST_ID AS CHAR) AS requestingConnectionId,
-            CAST(blockingThread.PROCESSLIST_ID AS CHAR) AS blockingConnectionId,
+            CAST(lockWait.REQUESTING_THREAD_ID AS CHAR) AS requestingThreadId,
+            CAST(lockWait.BLOCKING_THREAD_ID AS CHAR) AS blockingThreadId,
             CAST(lockWait.REQUESTING_ENGINE_TRANSACTION_ID AS CHAR) AS requestingTransactionId,
             CAST(lockWait.BLOCKING_ENGINE_TRANSACTION_ID AS CHAR) AS blockingTransactionId,
             requestedLock.OBJECT_SCHEMA AS objectSchema,
@@ -106,10 +110,6 @@ async function consultarLockWaitsProteccionStock(observerClient: PrismaClient): 
             requestedLock.LOCK_MODE AS lockMode,
             requestedLock.LOCK_STATUS AS lockStatus
         FROM performance_schema.data_lock_waits AS lockWait
-        INNER JOIN performance_schema.threads AS requestingThread
-            ON requestingThread.THREAD_ID = lockWait.REQUESTING_THREAD_ID
-        INNER JOIN performance_schema.threads AS blockingThread
-            ON blockingThread.THREAD_ID = lockWait.BLOCKING_THREAD_ID
         INNER JOIN performance_schema.data_locks AS requestedLock
             ON requestedLock.ENGINE = lockWait.ENGINE
             AND requestedLock.ENGINE_LOCK_ID = lockWait.REQUESTING_ENGINE_LOCK_ID
@@ -119,25 +119,14 @@ async function consultarLockWaitsProteccionStock(observerClient: PrismaClient): 
 }
 
 function coincideLockWait(lockWait: LockWaitEvidence, esperado: LockWaitEsperado): boolean {
-    // MySQL advierte que data_lock_waits y performance_schema.threads son vistas vivas
-    // que pueden ser inconsistentes entre sí. El par de transacciones InnoDB de la
-    // propia relación de espera sigue identificando de forma fiable a dos dueños distintos.
-    const esperaEntreTransacciones = lockWait.requestingTransactionId !== lockWait.blockingTransactionId;
-    if ("connectionIds" in esperado) {
-        const [primera, segunda] = esperado.connectionIds;
-        const conexionesCoinciden = (lockWait.requestingConnectionId === primera && lockWait.blockingConnectionId === segunda)
-            || (lockWait.requestingConnectionId === segunda && lockWait.blockingConnectionId === primera);
-        const conexionesPertenecenALaCompetencia = [primera, segunda].includes(lockWait.requestingConnectionId)
-            && [primera, segunda].includes(lockWait.blockingConnectionId);
-        return conexionesCoinciden || (conexionesPertenecenALaCompetencia && esperaEntreTransacciones);
+    if ("threadIds" in esperado) {
+        const [primero, segundo] = esperado.threadIds;
+        return (lockWait.requestingThreadId === primero && lockWait.blockingThreadId === segundo)
+            || (lockWait.requestingThreadId === segundo && lockWait.blockingThreadId === primero);
     }
 
-    const conexionesCoinciden = lockWait.requestingConnectionId === esperado.requestingConnectionId
-        && lockWait.blockingConnectionId === esperado.blockingConnectionId;
-    const conexionesEsperadas = [esperado.requestingConnectionId, esperado.blockingConnectionId];
-    const conexionesPertenecenALaCompetencia = conexionesEsperadas.includes(lockWait.requestingConnectionId)
-        && conexionesEsperadas.includes(lockWait.blockingConnectionId);
-    return conexionesCoinciden || (conexionesPertenecenALaCompetencia && esperaEntreTransacciones);
+    return lockWait.requestingThreadId === esperado.requestingThreadId
+        && lockWait.blockingThreadId === esperado.blockingThreadId;
 }
 
 async function esperarLockWaitProteccionStock(
@@ -177,7 +166,7 @@ async function competirConPrimariaRetenida<TPrimary, TSecondary>(
     const secondaryConnected = deferred<string>();
 
     const primaryPromise = primaryClient.$transaction(async (tx) => {
-        const connectionId = await obtenerConnectionId(tx);
+        const connectionId = await obtenerThreadId(tx);
         const result = await primaryOperation(tx);
         primaryReady.resolve(connectionId);
         await releasePrimary.promise;
@@ -187,7 +176,7 @@ async function competirConPrimariaRetenida<TPrimary, TSecondary>(
     const primaryConnectionId = await primaryReady.promise;
 
     const secondaryPromise = secondaryClient.$transaction(async (tx) => {
-        secondaryConnected.resolve(await obtenerConnectionId(tx));
+        secondaryConnected.resolve(await obtenerThreadId(tx));
         return secondaryOperation(tx);
     }, transactionOptions);
     const secondaryConnectionId = await secondaryConnected.promise;
@@ -195,8 +184,8 @@ async function competirConPrimariaRetenida<TPrimary, TSecondary>(
     let lockWait: LockWaitEvidence;
     try {
         lockWait = await esperarLockWaitProteccionStock(primaryClient, {
-            requestingConnectionId: secondaryConnectionId,
-            blockingConnectionId: primaryConnectionId
+            requestingThreadId: secondaryConnectionId,
+            blockingThreadId: primaryConnectionId
         });
     } catch (error) {
         releasePrimary.resolve();
@@ -222,14 +211,14 @@ async function competirDesdeBarrera<TFirst, TSecond>(
     const releaseAfterEvidence = deferred<void>();
 
     const firstPromise = firstClient.$transaction(async (tx) => {
-        firstConnected.resolve(await obtenerConnectionId(tx));
+        firstConnected.resolve(await obtenerThreadId(tx));
         await startTogether.promise;
         const result = await firstOperation(tx);
         await releaseAfterEvidence.promise;
         return result;
     }, transactionOptions);
     const secondPromise = secondClient.$transaction(async (tx) => {
-        secondConnected.resolve(await obtenerConnectionId(tx));
+        secondConnected.resolve(await obtenerThreadId(tx));
         await startTogether.promise;
         const result = await secondOperation(tx);
         await releaseAfterEvidence.promise;
@@ -245,7 +234,7 @@ async function competirDesdeBarrera<TFirst, TSecond>(
     let lockWait: LockWaitEvidence;
     try {
         lockWait = await esperarLockWaitProteccionStock(firstClient, {
-            connectionIds: [firstConnectionId, secondConnectionId]
+            threadIds: [firstConnectionId, secondConnectionId]
         });
     } catch (error) {
         releaseAfterEvidence.resolve();
@@ -261,8 +250,8 @@ async function competirDesdeBarrera<TFirst, TSecond>(
 
 function expectLockWaitProteccionStock(lockWait: LockWaitEvidence | null): void {
     expect(lockWait).toMatchObject({
-        requestingConnectionId: expect.any(String),
-        blockingConnectionId: expect.any(String),
+        requestingThreadId: expect.any(String),
+        blockingThreadId: expect.any(String),
         requestingTransactionId: expect.any(String),
         blockingTransactionId: expect.any(String),
         objectSchema: "inventario_integration",
@@ -511,6 +500,28 @@ afterAll(async () => {
 });
 
 describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
+    it("el observador dirigido exige que la secundaria espere a la primaria", () => {
+        const esperaInvertida: LockWaitEvidence = {
+            requestingThreadId: "primaria",
+            blockingThreadId: "secundaria",
+            requestingTransactionId: "trx-1",
+            blockingTransactionId: "trx-2",
+            objectSchema: "inventario_integration",
+            objectName: "Bodega",
+            lockType: "RECORD",
+            lockMode: "X,REC_NOT_GAP",
+            lockStatus: "WAITING"
+        };
+
+        expect(coincideLockWait(esperaInvertida, {
+            requestingThreadId: "secundaria",
+            blockingThreadId: "primaria"
+        })).toBe(false);
+        expect(coincideLockWait(esperaInvertida, {
+            threadIds: ["primaria", "secundaria"]
+        })).toBe(true);
+    });
+
     it("ejecuta las carreras sobre MySQL 8.4 real", async () => {
         const versiones = await movimientoDb.$queryRaw<Array<{ version: string }>>(
             Prisma.sql`SELECT VERSION() AS version`

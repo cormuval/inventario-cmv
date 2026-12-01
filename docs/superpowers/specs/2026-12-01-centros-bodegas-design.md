@@ -170,7 +170,8 @@ En creación y edición, el centro queda fijo: se envía su identificador como d
 ### Historial del detalle
 
 - Abrir un centro desde la lista agrega una entrada al historial mediante `router.push`.
-- **Volver a centros** usa `router.back()` para regresar a la lista previa.
+- **Volver a centros** usa `router.back()` solo cuando el detalle fue abierto desde la lista en la misma vida del componente.
+- Si el detalle llegó por enlace directo, pestaña nueva o recarga, **Volver a centros** reemplaza la URL por `/mantenedores?tab=centros`; nunca debe abandonar Mantenedores ni depender de `history.length` o `document.referrer`.
 - `router.replace` se reserva para normalizar URLs obsoletas o identificadores inválidos, porque esas entradas no deben permanecer en el historial.
 
 ### Cobertura concurrente
@@ -179,3 +180,4 @@ En creación y edición, el centro queda fijo: se envía su identificador como d
 - Debe competir la desactivación de una bodega con una entrada de stock y demostrar que nunca queda inactiva con saldo positivo.
 - Debe competir la desactivación de un centro con la creación y con la activación de una bodega; solo puede confirmarse una combinación coherente de estados.
 - La evidencia de espera puede ocurrir sobre `Bodega` o `Centro`, pero debe corresponder a las conexiones participantes, a un bloqueo de registro exclusivo y al estado `WAITING`.
+- En escenarios primaria/secundaria, la evidencia debe conservar la dirección: el hilo de la secundaria solicita y el hilo de la primaria bloquea. La correlación usa directamente los `THREAD_ID` de Performance Schema, sin traducirlos mediante `PROCESSLIST_ID`.
