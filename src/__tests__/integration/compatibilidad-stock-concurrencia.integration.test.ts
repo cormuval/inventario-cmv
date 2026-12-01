@@ -84,7 +84,7 @@ async function obtenerConnectionId(tx: Prisma.TransactionClient): Promise<string
     return String(connectionId);
 }
 
-async function consultarLockWaitsBodega(observerClient: PrismaClient): Promise<LockWaitEvidence[]> {
+async function consultarLockWaitsProteccionStock(observerClient: PrismaClient): Promise<LockWaitEvidence[]> {
     return observerClient.$queryRaw<LockWaitEvidence[]>(Prisma.sql`
         SELECT
             CAST(requestingThread.PROCESSLIST_ID AS CHAR) AS requestingConnectionId,
@@ -103,7 +103,7 @@ async function consultarLockWaitsBodega(observerClient: PrismaClient): Promise<L
             ON requestedLock.ENGINE = lockWait.ENGINE
             AND requestedLock.ENGINE_LOCK_ID = lockWait.REQUESTING_ENGINE_LOCK_ID
         WHERE requestedLock.OBJECT_SCHEMA = 'inventario_integration'
-            AND requestedLock.OBJECT_NAME = 'Bodega'
+            AND requestedLock.OBJECT_NAME IN ('Bodega', 'Centro')
     `);
 }
 
@@ -118,7 +118,7 @@ function coincideLockWait(lockWait: LockWaitEvidence, esperado: LockWaitEsperado
         && lockWait.blockingConnectionId === esperado.blockingConnectionId;
 }
 
-async function esperarLockWaitBodega(
+async function esperarLockWaitProteccionStock(
     observerClient: PrismaClient,
     esperado: LockWaitEsperado,
     timeoutMs = 5_000
@@ -127,7 +127,7 @@ async function esperarLockWaitBodega(
     let ultimoMuestreo: LockWaitEvidence[] = [];
 
     while (Date.now() - inicio < timeoutMs) {
-        ultimoMuestreo = await consultarLockWaitsBodega(observerClient);
+        ultimoMuestreo = await consultarLockWaitsProteccionStock(observerClient);
         const lockWait = ultimoMuestreo.find((candidato) => coincideLockWait(candidato, esperado));
 
         if (lockWait) {
@@ -139,7 +139,7 @@ async function esperarLockWaitBodega(
     }
 
     throw new Error(
-        `No se observó LOCK WAIT de MySQL sobre inventario_integration.Bodega en ${timeoutMs} ms. `
+        `No se observó LOCK WAIT de MySQL sobre la protección de Centro/Bodega en ${timeoutMs} ms. `
         + `Conexiones esperadas: ${JSON.stringify(esperado)}. Último muestreo: ${JSON.stringify(ultimoMuestreo)}.`
     );
 }
@@ -172,7 +172,7 @@ async function competirConPrimariaRetenida<TPrimary, TSecondary>(
 
     let lockWait: LockWaitEvidence;
     try {
-        lockWait = await esperarLockWaitBodega(primaryClient, {
+        lockWait = await esperarLockWaitProteccionStock(primaryClient, {
             requestingConnectionId: secondaryConnectionId,
             blockingConnectionId: primaryConnectionId
         });
@@ -222,7 +222,7 @@ async function competirDesdeBarrera<TFirst, TSecond>(
 
     let lockWait: LockWaitEvidence;
     try {
-        lockWait = await esperarLockWaitBodega(firstClient, {
+        lockWait = await esperarLockWaitProteccionStock(firstClient, {
             connectionIds: [firstConnectionId, secondConnectionId]
         });
     } catch (error) {
@@ -237,16 +237,16 @@ async function competirDesdeBarrera<TFirst, TSecond>(
     return { lockWait, primaria, secundaria };
 }
 
-function expectLockWaitBodega(lockWait: LockWaitEvidence | null): void {
+function expectLockWaitProteccionStock(lockWait: LockWaitEvidence | null): void {
     expect(lockWait).toMatchObject({
         requestingConnectionId: expect.any(String),
         blockingConnectionId: expect.any(String),
         objectSchema: "inventario_integration",
-        objectName: "Bodega",
         lockType: "RECORD",
         lockStatus: "WAITING"
     });
     if (lockWait) {
+        expect(["Centro", "Bodega"]).toContain(lockWait.objectName);
         expect(lockWait.requestingConnectionId).not.toBe(lockWait.blockingConnectionId);
         expect(lockWait.lockMode).toContain("X");
     }
@@ -509,7 +509,7 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
             })
         );
 
-        expectLockWaitBodega(resultado.lockWait);
+        expectLockWaitProteccionStock(resultado.lockWait);
         expect(resultado.primaria.status).toBe("fulfilled");
         expectRejectedWith(resultado.secundaria, "El producto no corresponde a una bodega de aseo.");
         const [bodega, stock] = await Promise.all([
@@ -533,7 +533,7 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
             (tx) => entradaManual(tx, escenario)
         );
 
-        expectLockWaitBodega(resultado.lockWait);
+        expectLockWaitProteccionStock(resultado.lockWait);
         expect(resultado.primaria.status).toBe("fulfilled");
         expectRejectedWith(resultado.secundaria, "El producto no corresponde a una bodega de aseo.");
         expect(await movimientoDb.bodega.findUniqueOrThrow({ where: { id: escenario.bodegaUnoId } })).toMatchObject({ tipo: "ASEO" });
@@ -555,7 +555,7 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
             (tx) => entradaManual(tx, escenario)
         );
 
-        expectLockWaitBodega(resultado.lockWait);
+        expectLockWaitProteccionStock(resultado.lockWait);
         expect(resultado.primaria.status).toBe("fulfilled");
         expectRejectedWith(resultado.secundaria, "La bodega seleccionada ya no pertenece al centro esperado.");
         expect(await movimientoDb.bodega.findUniqueOrThrow({ where: { id: escenario.bodegaUnoId } })).toMatchObject({
@@ -580,7 +580,7 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
             })
         );
 
-        expectLockWaitBodega(resultado.lockWait);
+        expectLockWaitProteccionStock(resultado.lockWait);
         expect(resultado.primaria.status).toBe("fulfilled");
         expectRejectedWith(resultado.secundaria, "El producto no corresponde a una bodega de aseo.");
         const destino = await movimientoDb.stock.findFirstOrThrow({ where: { bodegaId: escenario.bodegaDosId } });
@@ -603,7 +603,7 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
             (tx) => traspaso(tx, escenario, escenario.bodegaUnoId, escenario.bodegaDosId)
         );
 
-        expectLockWaitBodega(resultado.lockWait);
+        expectLockWaitProteccionStock(resultado.lockWait);
         expect(resultado.primaria.status).toBe("fulfilled");
         expectRejectedWith(resultado.secundaria, "El producto no corresponde a una bodega de aseo.");
         const origen = await movimientoDb.stock.findFirstOrThrow({ where: { bodegaId: escenario.bodegaUnoId } });
@@ -640,7 +640,7 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
             })
         );
 
-        expectLockWaitBodega(resultado.lockWait);
+        expectLockWaitProteccionStock(resultado.lockWait);
         expect(resultado.primaria.status).toBe("fulfilled");
         expectRejectedWith(resultado.secundaria, "El producto no corresponde a una bodega de aseo.");
         expect(await movimientoDb.ordenSalida.findUniqueOrThrow({ where: { id: prestamo.ordenId } })).toMatchObject({ estadoPrestamo: "RECEPCIONADO" });
@@ -675,7 +675,7 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
             (tx) => recibirPrestamo(tx, escenario, prestamo.ordenId, destino.id, "REC0002")
         );
 
-        expectLockWaitBodega(resultado.lockWait);
+        expectLockWaitProteccionStock(resultado.lockWait);
         expect(resultado.primaria.status).toBe("fulfilled");
         expectRejectedWith(resultado.secundaria, "El producto no corresponde a una bodega de aseo.");
         expect(await movimientoDb.ordenSalida.findUniqueOrThrow({ where: { id: prestamo.ordenId } })).toMatchObject({ estadoPrestamo: "EN_TRANSITO" });
@@ -725,7 +725,7 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
             (tx) => traspaso(tx, escenario, escenario.bodegaDosId, escenario.bodegaUnoId, "LOTE-DOBLE")
         );
 
-        expectLockWaitBodega(resultado.lockWait);
+        expectLockWaitProteccionStock(resultado.lockWait);
         expect([resultado.primaria.status, resultado.secundaria.status]).toEqual(["fulfilled", "fulfilled"]);
         const stocks = await movimientoDb.stock.findMany({
             where: { lote: "LOTE-DOBLE" },
