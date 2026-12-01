@@ -202,3 +202,65 @@ Expected: sin errores de whitespace ni archivos ajenos.
 git add <archivos-ajustados>
 git commit -m "test: verificar flujo de centros y bodegas"
 ```
+
+### Task 4: Unificar el orden de bloqueo y cubrir el intercalado simultáneo
+
+**Files:**
+- Modify: `src/modules/mantenedores/utils/bodega-transaccional.ts`
+- Modify: `src/__tests__/integration/compatibilidad-stock-concurrencia.integration.test.ts`
+- Test: `src/__tests__/mantenedores-crud.action.test.ts`
+
+**Interfaces:**
+- Consumes: `bloquearBodegasPorId`, `bloquearCentroPorId`, `actualizarBodegaTransaccional`.
+- Produces: orden único `Bodega → Centro` para bodegas existentes y escenario MySQL simultáneo sin interbloqueo.
+
+- [ ] **Step 1:** Añadir un escenario MySQL que inicie entrada y edición desde la misma barrera; comprobar espera observable, ausencia de error de interbloqueo y resultado de negocio coherente.
+- [ ] **Step 2:** Ejecutar `npm run test:integration:stock:runner` y confirmar el fallo con el orden actual `Centro → Bodega`.
+- [ ] **Step 3:** Mover `bloquearCentroPorId` después de `bloquearBodegasPorId` en `actualizarBodegaTransaccional`, validando el centro solo cuando el estado final sea activo.
+- [ ] **Step 4:** Ejecutar la integración y las pruebas de acciones; esperado: PASS.
+- [ ] **Step 5:** Commit `fix: ordenar bloqueos de bodegas y centros`.
+
+### Task 5: Hacer atómica la desactivación de bodegas y centros
+
+**Files:**
+- Create: `src/modules/mantenedores/utils/centro-transaccional.ts`
+- Modify: `src/modules/mantenedores/utils/bodega-transaccional.ts`
+- Modify: `src/modules/mantenedores/actions/mantenedores.action.ts`
+- Modify: `src/__tests__/mantenedores-crud.action.test.ts`
+- Modify: `src/__tests__/integration/compatibilidad-stock-concurrencia.integration.test.ts`
+
+**Interfaces:**
+- Produces: `crearBodegaTransaccional(tx, input)`, `cambiarEstadoCentroTransaccional(tx, input)` y validación de stock bajo el bloqueo de `actualizarBodegaTransaccional`.
+
+- [ ] **Step 1:** Añadir pruebas fallidas de acciones que exijan bloqueo, consulta de stock y actualización dentro de una misma transacción.
+- [ ] **Step 2:** Añadir carreras MySQL: entrada frente a desactivación de bodega; creación y activación de bodega frente a desactivación de centro.
+- [ ] **Step 3:** Confirmar RED en pruebas focalizadas.
+- [ ] **Step 4:** Extraer callbacks transaccionales y hacer que las Server Actions los consuman sin consultas de saldo previas.
+- [ ] **Step 5:** Ejecutar pruebas de acciones e integración; esperado: PASS y estados finales coherentes.
+- [ ] **Step 6:** Commit `fix: serializar desactivaciones de mantenedores`.
+
+### Task 6: Restaurar el historial de navegación
+
+**Files:**
+- Modify: `src/modules/mantenedores/components/centros/centros-mantenedor.tsx`
+- Modify: `src/__tests__/mantenedores-crud-ui.test.tsx`
+
+**Interfaces:**
+- Produces: `router.push` al abrir detalle, `router.back` al regresar y `router.replace` solo para normalización.
+
+- [ ] **Step 1:** Ajustar mocks y añadir pruebas fallidas de `push` y `back`.
+- [ ] **Step 2:** Confirmar RED con la suite UI focalizada.
+- [ ] **Step 3:** Implementar la navegación mínima y conservar el reemplazo de identificadores inválidos.
+- [ ] **Step 4:** Ejecutar suite UI; esperado: PASS.
+- [ ] **Step 5:** Commit `fix: conservar historial de centros`.
+
+### Task 7: Verificación del complemento y actualización del PR
+
+**Files:**
+- Verify: todos los archivos modificados en Tasks 4-6.
+
+- [ ] **Step 1:** Ejecutar `npm run test:integration:stock`; esperado: PASS.
+- [ ] **Step 2:** Ejecutar `npm test`; esperado: PASS.
+- [ ] **Step 3:** Ejecutar `npm run build`; esperado: PASS.
+- [ ] **Step 4:** Ejecutar `git diff --check` y revisar el alcance.
+- [ ] **Step 5:** Solicitar revisión final, corregir bloqueantes en una pasada y enviar los commits autorizados al PR #43.

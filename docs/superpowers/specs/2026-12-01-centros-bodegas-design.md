@@ -156,3 +156,26 @@ En creación y edición, el centro queda fijo: se envía su identificador como d
 - Los nombres internos de componentes y tipos.
 - El texto breve de ayudas y estados vacíos, manteniendo el significado definido aquí.
 - Si la cantidad de bodegas se calcula previamente o mediante filtrado en memoria, dado el conjunto ya cargado.
+
+## Complemento: concurrencia e historial (revisión del PR)
+
+### Protocolo de bloqueo
+
+- Toda operación sobre una bodega existente debe bloquear primero la fila `Bodega` y, solo si necesita validar el centro, bloquear después la fila `Centro`. Este orden coincide con los movimientos de stock y evita ciclos `Centro → Bodega` frente a `Bodega → Centro`.
+- La creación de una bodega, al no tener aún una fila que bloquear, debe bloquear su `Centro`, validar que siga activo y crear la bodega en la misma transacción.
+- La desactivación de una bodega debe bloquear la fila `Bodega`, consultar el stock positivo dentro de esa transacción y actualizar el estado solo si el saldo continúa en cero.
+- La desactivación de un centro debe bloquear la fila `Centro`, validar bodegas y usuarios activos dentro de la transacción y actualizar de forma atómica.
+- Ninguna corrección se basará en reintentar interbloqueos; el orden consistente debe impedirlos.
+
+### Historial del detalle
+
+- Abrir un centro desde la lista agrega una entrada al historial mediante `router.push`.
+- **Volver a centros** usa `router.back()` para regresar a la lista previa.
+- `router.replace` se reserva para normalizar URLs obsoletas o identificadores inválidos, porque esas entradas no deben permanecer en el historial.
+
+### Cobertura concurrente
+
+- La suite MySQL debe iniciar simultáneamente una entrada y una edición de bodega para demostrar que el orden común no produce un interbloqueo y conserva las reglas de compatibilidad.
+- Debe competir la desactivación de una bodega con una entrada de stock y demostrar que nunca queda inactiva con saldo positivo.
+- Debe competir la desactivación de un centro con la creación y con la activación de una bodega; solo puede confirmarse una combinación coherente de estados.
+- La evidencia de espera puede ocurrir sobre `Bodega` o `Centro`, pero debe corresponder a las conexiones participantes, a un bloqueo de registro exclusivo y al estado `WAITING`.

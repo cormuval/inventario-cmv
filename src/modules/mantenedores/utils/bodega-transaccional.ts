@@ -24,18 +24,18 @@ export async function actualizarBodegaTransaccional(
     tx: Prisma.TransactionClient,
     input: ActualizarBodegaTransaccionalInput
 ): Promise<void> {
-    if (input.estado) {
-        const centro = await bloquearCentroPorId(tx, input.centroId);
-        if (!centro.estado) {
-            throw new Error("No se puede crear ni activar una bodega mientras el centro de salud esté inactivo.");
-        }
-    }
-
     const bodegasBloqueadas = await bloquearBodegasPorId(tx, [input.id], { permitirInactivas: true });
     const bodegaBloqueada = bodegasBloqueadas.get(input.id);
 
     if (!bodegaBloqueada) {
         throw new Error("La bodega no existe.");
+    }
+
+    if (input.estado) {
+        const centro = await bloquearCentroPorId(tx, input.centroId);
+        if (!centro.estado) {
+            throw new Error("No se puede crear ni activar una bodega mientras el centro de salud esté inactivo.");
+        }
     }
 
     if (bodegaBloqueada.tipo !== input.tipo) {

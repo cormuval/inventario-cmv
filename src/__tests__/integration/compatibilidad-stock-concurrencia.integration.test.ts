@@ -519,6 +519,33 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
         expect({ tipo: bodega.tipo, cantidad: stock.cantidadDisponible }).toEqual({ tipo: "CLINICA", cantidad: 5 });
     });
 
+    it("entrada y reclasificación simultáneas: usan el mismo orden de bloqueo sin interbloqueo", async () => {
+        const escenario = await crearEscenarioBase();
+
+        const resultado = await competirDesdeBarrera(
+            movimientoDb,
+            (tx) => entradaManual(tx, escenario),
+            reclasificacionDb,
+            (tx) => reclasificar(tx, {
+                bodegaId: escenario.bodegaUnoId,
+                centroId: escenario.centroOrigenId,
+                tipo: "ASEO"
+            })
+        );
+
+        expectLockWaitProteccionStock(resultado.lockWait);
+        expect([resultado.primaria.status, resultado.secundaria.status].sort()).toEqual(["fulfilled", "rejected"]);
+        const rechazada = resultado.primaria.status === "rejected" ? resultado.primaria : resultado.secundaria;
+        expectRejectedWith(rechazada, "El producto no corresponde a una bodega de aseo.");
+
+        const bodega = await movimientoDb.bodega.findUniqueOrThrow({ where: { id: escenario.bodegaUnoId } });
+        const stock = await movimientoDb.stock.findFirst({ where: { bodegaId: escenario.bodegaUnoId } });
+        expect([
+            { tipo: "ASEO", cantidad: null },
+            { tipo: "CLINICA", cantidad: 5 }
+        ]).toContainEqual({ tipo: bodega.tipo, cantidad: stock?.cantidadDisponible ?? null });
+    });
+
     it("reclasificación primero: la entrada espera, relee el tipo y rechaza sin escrituras", async () => {
         const escenario = await crearEscenarioBase();
 
