@@ -19,6 +19,7 @@ interface CentrosMantenedorProps {
 export function CentrosMantenedor({ centros, bodegas }: CentrosMantenedorProps): React.ReactElement {
     const router = useRouter();
     const searchParams = useSearchParams();
+    const abiertoDesdeLista = React.useRef(false);
     const centroId = searchParams.get("centroId");
     const centro = centroId ? centros.find((item) => item.id === centroId) : undefined;
     const centroInvalido = Boolean(centroId && !centro);
@@ -27,11 +28,16 @@ export function CentrosMantenedor({ centros, bodegas }: CentrosMantenedorProps):
         const params = new URLSearchParams(searchParams.toString());
         params.set("tab", "centros");
         params.set("centroId", id);
+        abiertoDesdeLista.current = true;
         router.push(`/mantenedores?${params.toString()}`, { scroll: false });
     }
 
     function volver(): void {
-        router.back();
+        if (abiertoDesdeLista.current) {
+            router.back();
+            return;
+        }
+        router.replace("/mantenedores?tab=centros", { scroll: false });
     }
 
     function normalizarLista(): void {

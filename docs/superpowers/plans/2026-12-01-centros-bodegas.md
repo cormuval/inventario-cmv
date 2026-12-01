@@ -264,3 +264,34 @@ git commit -m "test: verificar flujo de centros y bodegas"
 - [ ] **Step 3:** Ejecutar `npm run build`; esperado: PASS.
 - [ ] **Step 4:** Ejecutar `git diff --check` y revisar el alcance.
 - [ ] **Step 5:** Solicitar revisión final, corregir bloqueantes en una pasada y enviar los commits autorizados al PR #43.
+
+### Task 8: Hacer seguro el regreso desde enlaces directos
+
+**Files:**
+- Modify: `src/modules/mantenedores/components/centros/centros-mantenedor.tsx`
+- Test: `src/__tests__/mantenedores-crud-ui.test.tsx`
+
+**Interfaces:**
+- Consumes: `router.push`, `router.back`, `router.replace`, `centroId`.
+- Produces: una referencia booleana local que distingue detalle abierto desde la lista de detalle cargado directamente.
+
+- [ ] **Step 1:** Añadir pruebas fallidas: abrir desde lista y volver llama `back`; renderizar directamente `centroId=c-1` y volver llama `replace("/mantenedores?tab=centros", { scroll: false })` sin llamar `back`.
+- [ ] **Step 2:** Ejecutar `npm test -- src/__tests__/mantenedores-crud-ui.test.tsx`; esperado: falla el caso de enlace directo.
+- [ ] **Step 3:** Registrar con `useRef(false)` la apertura desde lista, activarlo antes de `router.push` y decidir en `volver` entre `back` y la normalización de lista.
+- [ ] **Step 4:** Repetir la suite UI; esperado: PASS.
+- [ ] **Step 5:** Commit junto con Task 9 como `fix: asegurar navegación y observación de bloqueos`.
+
+### Task 9: Conservar la dirección de la espera MySQL
+
+**Files:**
+- Modify: `src/__tests__/integration/compatibilidad-stock-concurrencia.integration.test.ts`
+
+**Interfaces:**
+- Produces: identidad `{ connectionId, threadId }` por transacción; comparación directa de `REQUESTING_THREAD_ID` y `BLOCKING_THREAD_ID`.
+
+- [ ] **Step 1:** Añadir una prueba del comparador que rechace primaria/secundaria invertidas y acepte únicamente secundaria solicitante frente a primaria bloqueante; la variante de barrera sigue aceptando ambos sentidos.
+- [ ] **Step 2:** Confirmar RED con la suite de integración focalizada.
+- [ ] **Step 3:** Capturar `THREAD_ID` junto a `CONNECTION_ID()` desde `performance_schema.threads`; seleccionar los IDs de hilo directamente desde `data_lock_waits` y eliminar el fallback por IDs de transacción.
+- [ ] **Step 4:** Ejecutar `npm run test:integration:stock:runner` varias veces; esperado: 18 pruebas aprobadas y dirección estricta.
+- [ ] **Step 5:** Ejecutar `npm test`, `npm run build` y `git diff --check`; esperado: PASS sin archivos ajenos.
+- [ ] **Step 6:** Commit junto con Task 8 y solicitar autorización antes de actualizar el PR #43.

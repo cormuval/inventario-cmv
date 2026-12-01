@@ -66,8 +66,8 @@ describe("Mantenedores CRUD - Componentes UI", () => {
         { id: "un-2", descripcion: "Vacunatorio Inactivo", estado: false }
     ];
 
-    function renderTabs(): ReturnType<typeof render> {
-        return render(
+    function tabsElement(): React.ReactElement {
+        return (
             <MantenedoresTabs
                 centros={mockCentros}
                 bodegas={mockBodegas}
@@ -77,6 +77,10 @@ describe("Mantenedores CRUD - Componentes UI", () => {
                 currentUserId="u-1"
             />
         );
+    }
+
+    function renderTabs(): ReturnType<typeof render> {
+        return render(tabsElement());
     }
 
     beforeEach(() => {
@@ -164,8 +168,20 @@ describe("Mantenedores CRUD - Componentes UI", () => {
             );
         });
 
-        it("muestra solo las bodegas del centro y permite volver", () => {
+        it("vuelve con el historial cuando abrió el detalle desde la lista", () => {
+            window.history.replaceState({}, "", "/mantenedores?tab=centros");
+            const vista = renderTabs();
+            fireEvent.click(screen.getByRole("button", { name: "Administrar CESFAM Barón" }));
             window.history.replaceState({}, "", "/mantenedores?tab=centros&centroId=c-1");
+            vista.rerender(tabsElement());
+
+            fireEvent.click(screen.getByRole("button", { name: /volver a centros/i }));
+            expect(navigationMocks.back).toHaveBeenCalledTimes(1);
+            expect(navigationMocks.replace).not.toHaveBeenCalled();
+        });
+
+        it("vuelve a la lista sin salir de Mantenedores cuando llegó por enlace directo", () => {
+            window.history.replaceState({}, "", "/mantenedores?tab=centros&centroId=c-1&origen=externo");
             renderTabs();
 
             expect(screen.getByRole("heading", { name: "CESFAM Barón" })).toBeInTheDocument();
@@ -173,7 +189,11 @@ describe("Mantenedores CRUD - Componentes UI", () => {
             expect(screen.queryByText("Bodega Periférica Esperanza")).not.toBeInTheDocument();
 
             fireEvent.click(screen.getByRole("button", { name: /volver a centros/i }));
-            expect(navigationMocks.back).toHaveBeenCalledTimes(1);
+            expect(navigationMocks.replace).toHaveBeenCalledWith(
+                "/mantenedores?tab=centros",
+                { scroll: false }
+            );
+            expect(navigationMocks.back).not.toHaveBeenCalled();
         });
 
         it("vuelve a la lista e informa cuando centroId no existe", async () => {
