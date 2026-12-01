@@ -1,0 +1,204 @@
+# Centros y Bodegas Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Integrar la administración de bodegas en el detalle de cada centro de salud y retirar el tab independiente de Bodegas.
+
+**Architecture:** `MantenedoresTabs` delegará el tab Centros a `CentrosMantenedor`, responsable de interpretar `centroId` y alternar lista/detalle. `CentroDetalle` compondrá las acciones del centro y una `BodegasTabla` contextual; las Server Actions reforzarán que el centro sea inmutable y esté activo antes de crear o activar bodegas.
+
+**Tech Stack:** Next.js 15 App Router, React 19, TypeScript strict, Prisma/MySQL, Server Actions, Zod, Tailwind/shadcn, Vitest y Testing Library.
+
+**Spec:** `docs/superpowers/specs/2026-12-01-centros-bodegas-design.md`
+
+## Global Constraints
+
+- Solo administradores pueden acceder a estas operaciones.
+- No modificar `prisma/schema.prisma` ni crear migraciones.
+- Mantener Server Actions, Zod, `AuditLogger` y `revalidatePath("/mantenedores")`.
+- No desactivar centros, bodegas o usuarios en cascada.
+- Conservar los bloqueos de bodegas con stock positivo y centros con bodegas o usuarios activos.
+- UI, comentarios y commits en español; indentación de cuatro espacios y TypeScript strict.
+
+## Review Focus
+
+- Un `centroId` inexistente debe volver a la lista, limpiar el parámetro e informar el error; cubierto en Task 2.
+- Una URL antigua con `tab=bodegas` debe normalizarse a `tab=centros`; cubierto en Task 2.
+- Una llamada directa no debe crear ni activar una bodega bajo un centro inactivo; cubierto en Task 1.
+- Una edición manipulada no debe trasladar una bodega a otro centro; cubierto en Task 1.
+- Un centro inactivo debe permitir editar una bodega mientras permanezca inactiva, pero no crearla o activarla; cubierto en Tasks 1 y 2.
+
+---
+
+### Task 1: Reforzar las reglas de centro en las Server Actions de bodegas
+
+**Files:**
+- Modify: `src/modules/mantenedores/actions/mantenedores.action.ts`
+- Test: `src/__tests__/mantenedores-crud.action.test.ts`
+
+**Interfaces:**
+- Consumes: `crearBodega`, `editarBodega`, `toggleEstadoBodega`, `prisma.centro.findUnique` y el `centroId` persistido.
+- Produces: `validarCentroActivo(centroId: string): Promise<void>` privada; `ActionState` legible para centro inexistente/inactivo; `editarBodega` rechaza cambios de centro.
+
+- [ ] **Step 1: Escribir pruebas fallidas de creación bajo centro inválido**
+
+Agregar casos con `prisma.centro.findUnique` en `null` y `{ estado: false }`. Verificar `ok === false`, mensajes exactos `"El centro de salud no existe."` y `"No se puede crear ni activar una bodega mientras el centro de salud esté inactivo."`, y que `bodega.create` no se invoque.
+
+- [ ] **Step 2: Escribir la prueba fallida de inmutabilidad**
+
+Devolver bodega previa con `centroId: "c-1"`, enviar `centroId: "c-2"` y comprobar `"No se puede cambiar una bodega a otro centro de salud."`, sin transacción ni actualización.
+
+- [ ] **Step 3: Escribir pruebas fallidas de activación bajo centro inactivo**
+
+Cubrir `editarBodega` con estado final activo y `toggleEstadoBodega` con `estado=true`; verificar rechazo antes de actualizar. Cubrir también editar una bodega inactiva manteniéndola inactiva sin exigir centro activo.
+
+- [ ] **Step 4: Confirmar los fallos esperados**
+
+Run: `npm test -- src/__tests__/mantenedores-crud.action.test.ts`
+
+Expected: FAIL exclusivamente en los casos nuevos.
+
+- [ ] **Step 5: Implementar la validación**
+
+Crear `validarCentroActivo(centroId: string): Promise<void>` usando `prisma.centro.findUnique({ where: { id: centroId }, select: { estado: true } })` y los mensajes exactos de Step 1.
+
+- [ ] **Step 6: Aplicar validación e inmutabilidad**
+
+Validar siempre antes de crear; al editar, rechazar primero el cambio de `centroId` y validar el centro persistido solo si el estado final es activo; al alternar, validar `previo.centroId` solo al activar. Mantener auditoría, stock y compatibilidad transaccional.
+
+- [ ] **Step 7: Ajustar mocks exitosos y verificar**
+
+Configurar centro activo en los casos existentes que crean o activan bodegas.
+
+Run: `npm test -- src/__tests__/mantenedores-crud.action.test.ts src/__tests__/perfil-visualizador-drogueria.test.ts`
+
+Expected: PASS.
+
+- [ ] **Step 8: Commit**
+
+```bash
+git add src/modules/mantenedores/actions/mantenedores.action.ts src/__tests__/mantenedores-crud.action.test.ts
+git commit -m "feat: validar centro al administrar bodegas"
+```
+
+### Task 2: Implementar la experiencia unificada de Centros y Bodegas
+
+**Files:**
+- Create: `src/modules/mantenedores/components/centros/centros-mantenedor.tsx`
+- Create: `src/modules/mantenedores/components/centros/centro-detalle.tsx`
+- Modify: `src/modules/mantenedores/components/centros/centros-tabla.tsx`
+- Modify: `src/modules/mantenedores/components/bodegas/bodega-form-modal.tsx`
+- Modify: `src/modules/mantenedores/components/bodegas/bodegas-tabla.tsx`
+- Modify: `src/modules/mantenedores/components/mantenedores-tabs.tsx`
+- Test: `src/__tests__/mantenedores-crud-ui.test.tsx`
+
+**Interfaces:**
+- Consumes: `Centro[]`, `BodegaConCentro[]`, `useRouter`, `useSearchParams` y acciones existentes.
+- Produces: `CentrosMantenedor({ centros, bodegas })`; `CentroDetalle({ centro, bodegas, onVolver })`; `CentrosTabla({ centros, bodegas, onAdministrar })`; `BodegasTabla({ bodegas, centro })`; `BodegaFormModal({ bodega, centro, isOpen, onClose })`; `TabKey = "usuarios" | "centros" | "unidades"`.
+
+- [ ] **Step 1: Preparar mocks configurables de navegación**
+
+Definir `replaceMock` y `searchParamsMock` a nivel del test; devolverlos desde `useRouter`/`useSearchParams` y reiniciarlos en `beforeEach`.
+
+- [ ] **Step 2: Escribir pruebas fallidas de tabs y URLs**
+
+Esperar tres tabs. Con `tab=bodegas`, comprobar Centros y `replaceMock("/mantenedores?tab=centros", { scroll: false })`. Desde `tab=centros&centroId=c-1`, pulsar Usuarios y esperar `/mantenedores?tab=usuarios`.
+
+- [ ] **Step 3: Escribir pruebas fallidas de lista y acceso al detalle**
+
+Verificar conteo por centro; pulsar **Administrar CESFAM Barón** y esperar `/mantenedores?tab=centros&centroId=c-1`. Mantener búsqueda, filtro, creación y edición actuales.
+
+- [ ] **Step 4: Escribir pruebas fallidas de detalle y regreso seguro**
+
+Con `centroId=c-1`, verificar encabezado, estado, cantidad y solo sus bodegas; **Volver a centros** produce `/mantenedores?tab=centros`. Con id inexistente, esperar lista, `toast.error("El centro de salud seleccionado no fue encontrado.")` una vez y URL limpia.
+
+- [ ] **Step 5: Escribir pruebas fallidas de bodegas contextuales**
+
+Al crear, esperar `<input type="hidden" name="centroId" value="c-1">`, ausencia del selector Centro y tipo `CLINICA`. Verificar búsqueda/estado, ausencia de columna Centro y mensajes `"Este centro aún no tiene bodegas."` y `"No se encontraron bodegas con los filtros aplicados."`.
+
+- [ ] **Step 6: Escribir pruebas fallidas para centro inactivo**
+
+Esperar aviso, **Nueva bodega** y Activar deshabilitados, Editar disponible y control de estado deshabilitado en el modal.
+
+- [ ] **Step 7: Confirmar los fallos esperados**
+
+Run: `npm test -- src/__tests__/mantenedores-crud-ui.test.tsx`
+
+Expected: FAIL por ausencia del detalle, contratos contextuales y normalización.
+
+- [ ] **Step 8: Implementar formulario y tabla contextuales**
+
+Cambiar formulario de `centros` a `centro`, enviar id oculto y mostrar nombre. Cambiar tabla a `{ bodegas, centro }`, eliminar filtro/columna Centro y conservar búsqueda, estado, tipo y acciones. Aplicar mensajes exactos y restricciones de centro inactivo.
+
+- [ ] **Step 9: Adaptar la lista de centros**
+
+Añadir `bodegas` y `onAdministrar`; mostrar total por `centroId` y botón `aria-label="Administrar <nombre>"`. Conservar operaciones existentes.
+
+- [ ] **Step 10: Implementar `CentroDetalle`**
+
+Mostrar regreso, nombre, estado, conteo y acciones de editar/activar/desactivar con confirmaciones actuales. Renderizar `BodegasTabla` filtrada. Extraer helper compartido solo si evita duplicación real.
+
+- [ ] **Step 11: Implementar `CentrosMantenedor`**
+
+Leer `centroId`: válido muestra detalle filtrado; ausente muestra lista; inválido limpia con `router.replace`, emite toast una sola vez desde un efecto y muestra lista.
+
+- [ ] **Step 12: Simplificar `MantenedoresTabs`**
+
+Eliminar el tab Bodegas y renderizar `CentrosMantenedor`. Mapear `tab=bodegas` a Centros desde un efecto y borrar `centroId` al cambiar de tab.
+
+- [ ] **Step 13: Verificar la suite UI**
+
+Run: `npm test -- src/__tests__/mantenedores-crud-ui.test.tsx src/__tests__/mantenedores-ui.test.tsx`
+
+Expected: PASS.
+
+- [ ] **Step 14: Commit**
+
+```bash
+git add src/modules/mantenedores/components/centros src/modules/mantenedores/components/bodegas/bodega-form-modal.tsx src/modules/mantenedores/components/bodegas/bodegas-tabla.tsx src/modules/mantenedores/components/mantenedores-tabs.tsx src/__tests__/mantenedores-crud-ui.test.tsx
+git commit -m "feat: administrar bodegas desde centros de salud"
+```
+
+### Task 3: Verificación integral
+
+**Files:**
+- Modify if required by failures: files changed in Tasks 1-2 only
+- Verify: `docs/superpowers/specs/2026-12-01-centros-bodegas-design.md`
+
+**Interfaces:**
+- Consumes: Tasks 1-2.
+- Produces: funcionalidad verificada, sin cambios ajenos.
+
+- [ ] **Step 1: Ejecutar todas las pruebas**
+
+Run: `npm test`
+
+Expected: PASS.
+
+- [ ] **Step 2: Ejecutar lint**
+
+Run: `npm run lint`
+
+Expected: exit 0. Si Next.js 15 no reconoce `next lint`, registrar la limitación y usar el mecanismo ya adoptado, sin cambiar dependencias.
+
+- [ ] **Step 3: Ejecutar build**
+
+Run: `npm run build`
+
+Expected: exit 0 y TypeScript satisfactorio.
+
+- [ ] **Step 4: Verificar manualmente**
+
+Con `npm run dev`, comprobar tres tabs; lista/detalle/regreso/recarga; centro fijo al crear/editar bodega; bloqueos de centro inactivo y stock; adaptación móvil; URL antigua.
+
+- [ ] **Step 5: Revisar el diff**
+
+Run: `git diff --check` y `git status --short`
+
+Expected: sin errores de whitespace ni archivos ajenos.
+
+- [ ] **Step 6: Commit solo si hubo ajustes**
+
+```bash
+git add <archivos-ajustados>
+git commit -m "test: verificar flujo de centros y bodegas"
+```

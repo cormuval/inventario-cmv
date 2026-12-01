@@ -2,18 +2,24 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import type { Bodega, Centro, Rol, Unidad } from "@prisma/client";
-import { Building2, Layers, Users, Warehouse } from "lucide-react";
+import type { Centro, Rol, Unidad } from "@prisma/client";
+import { Building2, Layers, Users } from "lucide-react";
 
 // components
-import { BodegasTabla, type BodegaConCentro } from "@/modules/mantenedores/components/bodegas/bodegas-tabla";
-import { CentrosTabla } from "@/modules/mantenedores/components/centros/centros-tabla";
+import type { BodegaConCentro } from "@/modules/mantenedores/components/bodegas/bodegas-tabla";
+import { CentrosMantenedor } from "@/modules/mantenedores/components/centros/centros-mantenedor";
 import { UnidadesTabla } from "@/modules/mantenedores/components/unidades/unidades-tabla";
 import { UsuariosTabla, type UsuarioTablaItem } from "@/modules/mantenedores/components/usuarios/usuarios-tabla";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/components/ui/card";
 import { cn } from "@/shared/utils/cn";
 
-export type TabKey = "usuarios" | "centros" | "bodegas" | "unidades";
+export type TabKey = "usuarios" | "centros" | "unidades";
+
+function normalizarTab(tab: string | null): TabKey {
+    if (tab === "bodegas") return "centros";
+    if (tab === "centros" || tab === "unidades") return tab;
+    return "usuarios";
+}
 
 interface MantenedoresTabsProps {
     centros: Centro[];
@@ -34,25 +40,26 @@ export function MantenedoresTabs({
 }: MantenedoresTabsProps): React.ReactElement {
     const router = useRouter();
     const searchParams = useSearchParams();
-    const tabParam = searchParams.get("tab") as TabKey | null;
+    const tabParam = searchParams.get("tab");
 
-    const [activeTab, setActiveTab] = React.useState<TabKey>(() => {
-        if (tabParam && ["usuarios", "centros", "bodegas", "unidades"].includes(tabParam)) {
-            return tabParam;
-        }
-        return "usuarios";
-    });
+    const [activeTab, setActiveTab] = React.useState<TabKey>(() => normalizarTab(tabParam));
 
     React.useEffect(() => {
-        if (tabParam && ["usuarios", "centros", "bodegas", "unidades"].includes(tabParam)) {
-            setActiveTab(tabParam);
+        const tabNormalizado = normalizarTab(tabParam);
+        setActiveTab(tabNormalizado);
+        if (tabParam === "bodegas") {
+            const params = new URLSearchParams(searchParams.toString());
+            params.set("tab", "centros");
+            params.delete("centroId");
+            router.replace(`/mantenedores?${params.toString()}`, { scroll: false });
         }
-    }, [tabParam]);
+    }, [router, searchParams, tabParam]);
 
     function cambiarTab(tab: TabKey): void {
         setActiveTab(tab);
         const params = new URLSearchParams(searchParams.toString());
         params.set("tab", tab);
+        params.delete("centroId");
         router.replace(`/mantenedores?${params.toString()}`, { scroll: false });
     }
 
@@ -72,14 +79,6 @@ export function MantenedoresTabs({
             count: centros.length,
             title: "Centros de Salud (CESFAM / SAPU)",
             description: "Establecimientos de salud primaria de la red comunal Valparaíso."
-        },
-        {
-            key: "bodegas" as const,
-            label: "Bodegas",
-            icon: Warehouse,
-            count: bodegas.length,
-            title: "Bodegas y Almacenes",
-            description: "Dependencias físicas de custodia de fármacos e insumos clínicos."
         },
         {
             key: "unidades" as const,
@@ -147,8 +146,7 @@ export function MantenedoresTabs({
                             roles={roles}
                         />
                     )}
-                    {activeTab === "centros" && <CentrosTabla centros={centros} />}
-                    {activeTab === "bodegas" && <BodegasTabla bodegas={bodegas} centros={centros} />}
+                    {activeTab === "centros" && <CentrosMantenedor centros={centros} bodegas={bodegas} />}
                     {activeTab === "unidades" && <UnidadesTabla unidades={unidades} />}
                 </CardContent>
             </Card>

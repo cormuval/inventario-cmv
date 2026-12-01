@@ -24,33 +24,22 @@ export type BodegaConCentro = Bodega & { centro?: Centro | null };
 
 interface BodegasTablaProps {
     bodegas: BodegaConCentro[];
-    centros: Centro[];
+    centro: Centro;
 }
 
-export function BodegasTabla({ bodegas, centros }: BodegasTablaProps): React.ReactElement {
+export function BodegasTabla({ bodegas, centro }: BodegasTablaProps): React.ReactElement {
     const [busqueda, setBusqueda] = useState("");
-    const [filtroCentroId, setFiltroCentroId] = useState<string>("todos");
     const [filtroEstado, setFiltroEstado] = useState<"todos" | "activos" | "inactivos">("todos");
     const [modalAbierto, setModalAbierto] = useState(false);
     const [bodegaEditar, setBodegaEditar] = useState<BodegaConCentro | null>(null);
     const [isPending, startTransition] = useTransition();
 
-    const bodegasFiltradas = useMemo(() => {
-        return bodegas.filter((bodega) => {
-            const coincideTexto =
-                bodega.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
-                (bodega.centro?.nombre ?? "").toLowerCase().includes(busqueda.toLowerCase());
-            if (!coincideTexto) return false;
-
-            if (filtroCentroId !== "todos" && bodega.centroId !== filtroCentroId) {
-                return false;
-            }
-
-            if (filtroEstado === "activos") return bodega.estado;
-            if (filtroEstado === "inactivos") return !bodega.estado;
-            return true;
-        });
-    }, [bodegas, busqueda, filtroCentroId, filtroEstado]);
+    const bodegasFiltradas = useMemo(() => bodegas.filter((bodega) => {
+        if (!bodega.nombre.toLowerCase().includes(busqueda.toLowerCase())) return false;
+        if (filtroEstado === "activos") return bodega.estado;
+        if (filtroEstado === "inactivos") return !bodega.estado;
+        return true;
+    }), [bodegas, busqueda, filtroEstado]);
 
     function abrirCrear(): void {
         setBodegaEditar(null);
@@ -73,53 +62,47 @@ export function BodegasTabla({ bodegas, centros }: BodegasTablaProps): React.Rea
         const formData = new FormData();
         formData.append("id", bodega.id);
         formData.append("estado", String(nuevoEstado));
-
         startTransition(async () => {
             const res = await toggleEstadoBodega(initialActionState, formData);
-            if (res.ok) {
-                toast.success(res.message);
-            } else {
-                toast.error(res.message);
-            }
+            if (res.ok) toast.success(res.message);
+            else toast.error(res.message);
         });
     }
 
+    const mensajeVacio = bodegas.length === 0
+        ? "Este centro aún no tiene bodegas."
+        : "No se encontraron bodegas con los filtros aplicados.";
+
     return (
         <div className="space-y-4">
+            {!centro.estado && (
+                <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                    El centro está inactivo. Puedes consultar y editar sus bodegas, pero no crear ni activar bodegas.
+                </div>
+            )}
+
             <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
                 <div className="flex flex-1 flex-wrap items-center gap-2">
                     <div className="relative flex-1 min-w-[200px] max-w-sm">
                         <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                         <Input
-                            placeholder="Buscar bodega o centro…"
+                            placeholder="Buscar bodega por nombre…"
                             value={busqueda}
                             onChange={(e) => setBusqueda(e.target.value)}
                             className="pl-8"
                         />
                     </div>
                     <Select
-                        value={filtroCentroId}
-                        onChange={(e) => setFiltroCentroId(e.target.value)}
-                        className="w-48"
-                    >
-                        <option value="todos">Todos los centros</option>
-                        {centros.map((c) => (
-                            <option key={c.id} value={c.id}>
-                                {c.nombre}
-                            </option>
-                        ))}
-                    </Select>
-                    <Select
                         value={filtroEstado}
                         onChange={(e) => setFiltroEstado(e.target.value as "todos" | "activos" | "inactivos")}
-                        className="w-36"
+                        className="w-40"
                     >
                         <option value="todos">Todos los estados</option>
                         <option value="activos">Activas</option>
                         <option value="inactivos">Inactivas</option>
                     </Select>
                 </div>
-                <Button onClick={abrirCrear} className="shrink-0 gap-1.5">
+                <Button onClick={abrirCrear} disabled={!centro.estado} className="shrink-0 gap-1.5">
                     <Plus className="h-4 w-4" />
                     Nueva Bodega
                 </Button>
@@ -130,7 +113,6 @@ export function BodegasTabla({ bodegas, centros }: BodegasTablaProps): React.Rea
                     <thead>
                         <tr>
                             <Th>Nombre</Th>
-                            <Th>Centro de Salud</Th>
                             <Th className="w-28">Tipo</Th>
                             <Th className="w-32">Estado</Th>
                             <Th className="w-28 text-right">Acciones</Th>
@@ -139,68 +121,53 @@ export function BodegasTabla({ bodegas, centros }: BodegasTablaProps): React.Rea
                     <tbody>
                         {bodegasFiltradas.length === 0 ? (
                             <tr>
-                                <Td colSpan={5} className="text-center py-8 text-muted-foreground">
-                                    No se encontraron bodegas registradas.
+                                <Td colSpan={4} className="text-center py-8 text-muted-foreground">
+                                    {mensajeVacio}
                                 </Td>
                             </tr>
-                        ) : (
-                            bodegasFiltradas.map((bodega) => (
-                                <tr key={bodega.id} className="hover:bg-muted/40 transition-colors">
-                                    <Td className="font-medium">{bodega.nombre}</Td>
-                                    <Td className="text-muted-foreground">
-                                        {bodega.centro?.nombre ?? "Sin centro asignado"}
-                                    </Td>
-                                    <Td>
-                                        <Badge tone="default">
-                                            {bodega.tipo === "ASEO" ? "Aseo" : "Clínica"}
-                                        </Badge>
-                                    </Td>
-                                    <Td>
-                                        <Badge tone={bodega.estado ? "success" : "muted"}>
-                                            {bodega.estado ? "Activa" : "Inactiva"}
-                                        </Badge>
-                                    </Td>
-                                    <Td className="text-right">
-                                        <div className="flex items-center justify-end gap-1">
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                className="h-8 w-8 p-0"
-                                                onClick={() => abrirEditar(bodega)}
-                                                title="Editar bodega"
-                                                aria-label={`Editar ${bodega.nombre}`}
-                                            >
-                                                <Edit2 className="h-4 w-4 text-muted-foreground" />
-                                            </Button>
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                className="h-8 w-8 p-0"
-                                                onClick={() => handleToggleEstado(bodega)}
-                                                disabled={isPending}
-                                                title={bodega.estado ? "Desactivar bodega" : "Activar bodega"}
-                                                aria-label={`${bodega.estado ? "Desactivar" : "Activar"} ${bodega.nombre}`}
-                                            >
-                                                <Power
-                                                    className={`h-4 w-4 ${
-                                                        bodega.estado
-                                                            ? "text-emerald-600 hover:text-emerald-700"
-                                                            : "text-muted-foreground hover:text-foreground"
-                                                    }`}
-                                                />
-                                            </Button>
-                                        </div>
-                                    </Td>
-                                </tr>
-                            ))
-                        )}
+                        ) : bodegasFiltradas.map((bodega) => (
+                            <tr key={bodega.id} className="hover:bg-muted/40 transition-colors">
+                                <Td className="font-medium">{bodega.nombre}</Td>
+                                <Td><Badge tone="default">{bodega.tipo === "ASEO" ? "Aseo" : "Clínica"}</Badge></Td>
+                                <Td>
+                                    <Badge tone={bodega.estado ? "success" : "muted"}>
+                                        {bodega.estado ? "Activa" : "Inactiva"}
+                                    </Badge>
+                                </Td>
+                                <Td className="text-right">
+                                    <div className="flex items-center justify-end gap-1">
+                                        <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-8 w-8 p-0"
+                                            onClick={() => abrirEditar(bodega)}
+                                            aria-label={`Editar ${bodega.nombre}`}
+                                            title="Editar bodega"
+                                        >
+                                            <Edit2 className="h-4 w-4 text-muted-foreground" />
+                                        </Button>
+                                        <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-8 w-8 p-0"
+                                            onClick={() => handleToggleEstado(bodega)}
+                                            disabled={isPending || (!centro.estado && !bodega.estado)}
+                                            aria-label={`${bodega.estado ? "Desactivar" : "Activar"} ${bodega.nombre}`}
+                                            title={bodega.estado ? "Desactivar bodega" : "Activar bodega"}
+                                        >
+                                            <Power className={`h-4 w-4 ${bodega.estado ? "text-emerald-600" : "text-muted-foreground"}`} />
+                                        </Button>
+                                    </div>
+                                </Td>
+                            </tr>
+                        ))}
                     </tbody>
                 </Table>
             </div>
 
             <BodegaFormModal
                 bodega={bodegaEditar}
-                centros={centros}
+                centro={centro}
                 isOpen={modalAbierto}
                 onClose={() => {
                     setModalAbierto(false);
