@@ -114,9 +114,123 @@ describe("OrdenSalidaForm — lotes por bodega", () => {
 
         await waitFor(() => expect(toast.error).toHaveBeenCalledWith("No fue posible cargar los lotes de la bodega."));
     });
+
+    it("reinicia el detalle al cambiar la bodega de origen", async () => {
+        const centroDestino = { id: "c2", nombre: "CESFAM Puerto", estado: true };
+        const bodegaDestino = { id: "bd1", nombre: "Farmacia Puerto", centroId: "c2", tipo: "CLINICA" as const, estado: true };
+        const loteNuevaBodega = {
+            id: "stock-clinico-b2",
+            productoId: 30,
+            bodegaId: "b2",
+            cantidadDisponible: 8,
+            fechaUltimaActualizacion: new Date(),
+            stockMinimo: 0,
+            lote: "CLINICO-B2",
+            fechaCaducidad: new Date("2028-12-31"),
+            producto: { descripcion: "Guantes", linea: "INSUMOS" },
+            bodega: { nombre: "Dental" }
+        };
+        vi.mocked(listarLotesDisponibles).mockResolvedValueOnce({ ok: true, message: "", lotes: [loteNuevaBodega] });
+        render(
+            <OrdenSalidaForm
+                centros={[centro]}
+                todosCentros={[centro, centroDestino]}
+                bodegas={bodegas}
+                bodegasDestino={[bodegaDestino]}
+                stocks={lotesConLineas}
+                centroId="c1"
+                bodegaId="b1"
+                puedeFiltrarCentro
+            />
+        );
+
+        fireEvent.change(screen.getByLabelText(/tipo salida/i), { target: { value: "A Otros Centros" } });
+        fireEvent.change(screen.getByLabelText(/bodega destino \(centro receptor\)/i), { target: { value: "bd1" } });
+        fireEvent.click(screen.getByRole("combobox", { name: /producto \/ lote disponible/i }));
+        fireEvent.click(screen.getByRole("option", { name: /CLINICO-1/ }));
+        expect(document.querySelector<HTMLInputElement>("input[name='productoId']")).toHaveValue("20");
+
+        fireEvent.change(screen.getByLabelText(/^Bodega$/i), { target: { value: "b2" } });
+
+        await waitFor(() => expect(listarLotesDisponibles).toHaveBeenCalledWith("b2"));
+        expect(document.querySelector("input[name='productoId']")).not.toHaveValue("20");
+        fireEvent.click(screen.getByRole("combobox", { name: /producto \/ lote disponible/i }));
+        expect(screen.getByRole("option", { name: /CLINICO-B2/ })).toBeInTheDocument();
+        expect(screen.queryByRole("option", { name: /CLINICO-1/ })).not.toBeInTheDocument();
+    });
 });
 
 describe("OrdenSalidaDetallesField — líneas seleccionadas", () => {
+    it.each([
+        {
+            tipoBodegaDestino: "ASEO" as const,
+            loteVisible: "ASEO-1",
+            loteOculto: "CLINICO-1"
+        },
+        {
+            tipoBodegaDestino: "CLINICA" as const,
+            loteVisible: "CLINICO-1",
+            loteOculto: "ASEO-1"
+        },
+        {
+            tipoBodegaDestino: undefined,
+            loteVisible: "ASEO-1",
+            loteOculto: null
+        }
+    ])("filtra los lotes compatibles para la bodega receptora $tipoBodegaDestino", ({
+        tipoBodegaDestino,
+        loteVisible,
+        loteOculto
+    }) => {
+        render(
+            <OrdenSalidaDetallesField
+                bodegaId="b1"
+                stocks={lotesConLineas}
+                tipoBodegaDestino={tipoBodegaDestino}
+            />
+        );
+
+        fireEvent.click(screen.getByRole("combobox"));
+
+        expect(screen.getByRole("option", { name: new RegExp(loteVisible) })).toBeInTheDocument();
+        if (loteOculto) {
+            expect(screen.queryByRole("option", { name: new RegExp(loteOculto) })).not.toBeInTheDocument();
+        } else {
+            expect(screen.getByRole("option", { name: /CLINICO-1/ })).toBeInTheDocument();
+        }
+    });
+
+    it("reinicia el detalle al cambiar el tipo de bodega receptora", async () => {
+        const onLineasSeleccionadasChange = vi.fn();
+        const { rerender } = render(
+            <OrdenSalidaDetallesField
+                bodegaId="b1"
+                stocks={lotesConLineas}
+                tipoBodegaDestino="CLINICA"
+                onLineasSeleccionadasChange={onLineasSeleccionadasChange}
+            />
+        );
+
+        fireEvent.click(screen.getByRole("combobox"));
+        fireEvent.click(screen.getByRole("option", { name: /CLINICO-1/ }));
+        expect(document.querySelector<HTMLInputElement>("input[name='productoId']")).toHaveValue("20");
+
+        rerender(
+            <OrdenSalidaDetallesField
+                bodegaId="b1"
+                stocks={lotesConLineas}
+                tipoBodegaDestino="ASEO"
+                onLineasSeleccionadasChange={onLineasSeleccionadasChange}
+            />
+        );
+
+        await waitFor(() => {
+            expect(document.querySelector<HTMLInputElement>("input[name='productoId']")).toHaveValue("");
+            expect(screen.getByRole("combobox")).toHaveTextContent("Seleccione stock disponible...");
+            expect(onLineasSeleccionadasChange).toHaveBeenLastCalledWith([]);
+        });
+    });
+
     it("propaga líneas únicas al seleccionar y quitar lotes, incluso con productos repetidos y mezcla", async () => {
         const onLineasSeleccionadasChange = vi.fn();
         render(
