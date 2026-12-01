@@ -1,6 +1,3 @@
-is denied.
-denied.
-denied.
 # Validación de cabecera en salidas intercentros — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
@@ -207,4 +204,3 @@ Expected: exit code 0, toda la suite PASS.
 git add src/modules/orden-salida/components/orden-salida-form.tsx src/__tests__/traspaso-bodega-form.test.tsx src/__tests__/orden-salida-lotes.test.tsx
 git commit -m "feat(salidas): validar destino antes del detalle"
 ```
-

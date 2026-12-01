@@ -24,6 +24,7 @@ describe("OrdenSalidaForm - selección de bodegas destino para operadores R07", 
     const aseoPuerto = { id: "b6", nombre: "Aseo Puerto", centroId: "centro-2", tipo: "ASEO" as const, estado: true };
     const farmaciaInactivaPuerto = { id: "b7", nombre: "Farmacia Puerto Inactiva", centroId: "centro-2", tipo: "CLINICA" as const, estado: false };
     const farmaciaPlaceres = { id: "b8", nombre: "Farmacia Placeres", centroId: "centro-3", tipo: "CLINICA" as const, estado: true };
+    const farmaciaDosPuerto = { id: "b9", nombre: "Farmacia Dos Puerto", centroId: "centro-2", tipo: "CLINICA" as const, estado: true };
     const lotes = [
         {
             id: "stock-aseo",
@@ -118,7 +119,7 @@ describe("OrdenSalidaForm - selección de bodegas destino para operadores R07", 
                 centros={[centroBaron]}
                 todosCentros={[centroBaron, centroPuerto]}
                 bodegas={[bodegaFarmacia]}
-                bodegasDestino={[farmaciaPuerto, aseoPuerto]}
+                bodegasDestino={[farmaciaPuerto, farmaciaDosPuerto]}
                 stocks={lotes}
                 centroId="centro-1"
                 bodegaId="b1"
@@ -210,7 +211,7 @@ describe("OrdenSalidaForm - selección de bodegas destino para operadores R07", 
                 centros={[centroBaron]}
                 todosCentros={[centroBaron, centroPuerto]}
                 bodegas={[bodegaFarmacia]}
-                bodegasDestino={[farmaciaPuerto, aseoPuerto]}
+                bodegasDestino={[farmaciaPuerto, farmaciaDosPuerto]}
                 stocks={lotes}
                 centroId="centro-1"
                 bodegaId="b1"
@@ -223,12 +224,12 @@ describe("OrdenSalidaForm - selección de bodegas destino para operadores R07", 
         seleccionarLote(0, "LOTE-CLINICO");
         expect(document.querySelector<HTMLInputElement>("input[name='productoId']")).toHaveValue("20");
 
-        fireEvent.change(destino, { target: { value: "b6" } });
+        fireEvent.change(destino, { target: { value: "b9" } });
 
         expect(document.querySelector<HTMLInputElement>("input[name='productoId']")).toHaveValue("");
         fireEvent.click(screen.getByRole("combobox", { name: /producto \/ lote disponible/i }));
-        expect(screen.getByRole("option", { name: /LOTE-ASEO/ })).toBeInTheDocument();
-        expect(screen.queryByRole("option", { name: /LOTE-CLINICO/ })).not.toBeInTheDocument();
+        expect(screen.getByRole("option", { name: /LOTE-CLINICO/ })).toBeInTheDocument();
+        expect(screen.queryByRole("option", { name: /LOTE-ASEO/ })).not.toBeInTheDocument();
     });
 
     it("no restaura la bodega receptora al salir y volver al flujo intercentros", () => {
