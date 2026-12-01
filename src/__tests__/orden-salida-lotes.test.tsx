@@ -114,6 +114,34 @@ describe("OrdenSalidaForm — lotes por bodega", () => {
 
         await waitFor(() => expect(toast.error).toHaveBeenCalledWith("No fue posible cargar los lotes de la bodega."));
     });
+
+    it("reinicia el detalle al cambiar la bodega de origen", async () => {
+        const centroDestino = { id: "c2", nombre: "CESFAM Puerto", estado: true };
+        const bodegaDestino = { id: "bd1", nombre: "Farmacia Puerto", centroId: "c2", tipo: "CLINICA" as const, estado: true };
+        render(
+            <OrdenSalidaForm
+                centros={[centro]}
+                todosCentros={[centro, centroDestino]}
+                bodegas={bodegas}
+                bodegasDestino={[bodegaDestino]}
+                stocks={lotesConLineas}
+                centroId="c1"
+                bodegaId="b1"
+                puedeFiltrarCentro
+            />
+        );
+
+        fireEvent.change(screen.getByLabelText(/tipo salida/i), { target: { value: "A Otros Centros" } });
+        fireEvent.change(screen.getByLabelText(/bodega destino \(centro receptor\)/i), { target: { value: "bd1" } });
+        fireEvent.click(screen.getByRole("combobox", { name: /producto \/ lote disponible/i }));
+        fireEvent.click(screen.getByRole("option", { name: /CLINICO-1/ }));
+        expect(document.querySelector<HTMLInputElement>("input[name='productoId']")).toHaveValue("20");
+
+        fireEvent.change(screen.getByLabelText(/^Bodega$/i), { target: { value: "b2" } });
+
+        await waitFor(() => expect(listarLotesDisponibles).toHaveBeenCalledWith("b2"));
+        expect(document.querySelector("input[name='productoId']")).not.toHaveValue("20");
+    });
 });
 
 describe("OrdenSalidaDetallesField — líneas seleccionadas", () => {
