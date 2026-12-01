@@ -180,6 +180,46 @@ describe("OrdenSalidaForm - selección de bodegas destino para operadores R07", 
         expect(screen.getByText(/Complete fecha, tipo de salida/i)).toBeInTheDocument();
     });
 
+    it("mantiene bloqueado el detalle cuando no existe un centro receptor", () => {
+        render(
+            <OrdenSalidaForm
+                centros={[centroBaron]}
+                todosCentros={[centroBaron]}
+                bodegas={[bodegaFarmacia]}
+                bodegasDestino={[]}
+                stocks={lotes}
+                centroId="centro-1"
+                bodegaId="b1"
+            />
+        );
+
+        fireEvent.change(screen.getByLabelText(/tipo salida/i), { target: { value: "A Otros Centros" } });
+
+        expect(screen.getByLabelText(/centro de salud destino/i)).toHaveValue("");
+        expect(screen.queryByRole("combobox", { name: /producto \/ lote disponible/i })).not.toBeInTheDocument();
+        expect(screen.getByText(/Complete fecha, tipo de salida/i)).toBeInTheDocument();
+    });
+
+    it("informa cuando la bodega receptora no admite el stock de origen", () => {
+        const loteClinico = lotes.filter((lote) => lote.lote === "LOTE-CLINICO");
+        render(
+            <OrdenSalidaForm
+                centros={[centroBaron]}
+                todosCentros={[centroBaron, centroPuerto]}
+                bodegas={[bodegaFarmacia]}
+                bodegasDestino={[aseoPuerto]}
+                stocks={loteClinico}
+                centroId="centro-1"
+                bodegaId="b1"
+            />
+        );
+
+        fireEvent.change(screen.getByLabelText(/tipo salida/i), { target: { value: "A Otros Centros" } });
+        fireEvent.change(screen.getByLabelText(/bodega destino \(centro receptor\)/i), { target: { value: "b6" } });
+
+        expect(screen.getByText("No hay stock compatible con la bodega de destino seleccionada.")).toBeInTheDocument();
+    });
+
     it("vuelve a bloquear y limpia el detalle al cambiar el centro receptor", () => {
         render(
             <OrdenSalidaForm
@@ -211,7 +251,7 @@ describe("OrdenSalidaForm - selección de bodegas destino para operadores R07", 
                 centros={[centroBaron]}
                 todosCentros={[centroBaron, centroPuerto]}
                 bodegas={[bodegaFarmacia]}
-                bodegasDestino={[farmaciaPuerto, farmaciaDosPuerto]}
+                bodegasDestino={[farmaciaPuerto, aseoPuerto]}
                 stocks={lotes}
                 centroId="centro-1"
                 bodegaId="b1"
@@ -224,12 +264,12 @@ describe("OrdenSalidaForm - selección de bodegas destino para operadores R07", 
         seleccionarLote(0, "LOTE-CLINICO");
         expect(document.querySelector<HTMLInputElement>("input[name='productoId']")).toHaveValue("20");
 
-        fireEvent.change(destino, { target: { value: "b9" } });
+        fireEvent.change(destino, { target: { value: "b6" } });
 
         expect(document.querySelector<HTMLInputElement>("input[name='productoId']")).toHaveValue("");
         fireEvent.click(screen.getByRole("combobox", { name: /producto \/ lote disponible/i }));
-        expect(screen.getByRole("option", { name: /LOTE-CLINICO/ })).toBeInTheDocument();
-        expect(screen.queryByRole("option", { name: /LOTE-ASEO/ })).not.toBeInTheDocument();
+        expect(screen.getByRole("option", { name: /LOTE-ASEO/ })).toBeInTheDocument();
+        expect(screen.queryByRole("option", { name: /LOTE-CLINICO/ })).not.toBeInTheDocument();
     });
 
     it("no restaura la bodega receptora al salir y volver al flujo intercentros", () => {

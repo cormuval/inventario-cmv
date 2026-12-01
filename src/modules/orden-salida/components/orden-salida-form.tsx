@@ -72,6 +72,7 @@ export function OrdenSalidaForm({
 
     useEffect(() => {
         if (state.ok) {
+            setFecha(toDateInputValue());
             setRecargas((actual) => actual + 1);
         }
     }, [state]);

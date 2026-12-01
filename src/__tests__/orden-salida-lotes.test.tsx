@@ -118,6 +118,19 @@ describe("OrdenSalidaForm — lotes por bodega", () => {
     it("reinicia el detalle al cambiar la bodega de origen", async () => {
         const centroDestino = { id: "c2", nombre: "CESFAM Puerto", estado: true };
         const bodegaDestino = { id: "bd1", nombre: "Farmacia Puerto", centroId: "c2", tipo: "CLINICA" as const, estado: true };
+        const loteNuevaBodega = {
+            id: "stock-clinico-b2",
+            productoId: 30,
+            bodegaId: "b2",
+            cantidadDisponible: 8,
+            fechaUltimaActualizacion: new Date(),
+            stockMinimo: 0,
+            lote: "CLINICO-B2",
+            fechaCaducidad: new Date("2028-12-31"),
+            producto: { descripcion: "Guantes", linea: "INSUMOS" },
+            bodega: { nombre: "Dental" }
+        };
+        vi.mocked(listarLotesDisponibles).mockResolvedValueOnce({ ok: true, message: "", lotes: [loteNuevaBodega] });
         render(
             <OrdenSalidaForm
                 centros={[centro]}
@@ -141,6 +154,9 @@ describe("OrdenSalidaForm — lotes por bodega", () => {
 
         await waitFor(() => expect(listarLotesDisponibles).toHaveBeenCalledWith("b2"));
         expect(document.querySelector("input[name='productoId']")).not.toHaveValue("20");
+        fireEvent.click(screen.getByRole("combobox", { name: /producto \/ lote disponible/i }));
+        expect(screen.getByRole("option", { name: /CLINICO-B2/ })).toBeInTheDocument();
+        expect(screen.queryByRole("option", { name: /CLINICO-1/ })).not.toBeInTheDocument();
     });
 });
 
