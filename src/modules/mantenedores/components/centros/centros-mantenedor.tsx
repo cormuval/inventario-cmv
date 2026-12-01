@@ -27,10 +27,14 @@ export function CentrosMantenedor({ centros, bodegas }: CentrosMantenedorProps):
         const params = new URLSearchParams(searchParams.toString());
         params.set("tab", "centros");
         params.set("centroId", id);
-        router.replace(`/mantenedores?${params.toString()}`, { scroll: false });
+        router.push(`/mantenedores?${params.toString()}`, { scroll: false });
     }
 
     function volver(): void {
+        router.back();
+    }
+
+    function normalizarLista(): void {
         const params = new URLSearchParams(searchParams.toString());
         params.set("tab", "centros");
         params.delete("centroId");
@@ -40,7 +44,7 @@ export function CentrosMantenedor({ centros, bodegas }: CentrosMantenedorProps):
     useEffect(() => {
         if (!centroInvalido) return;
         toast.error("El centro de salud seleccionado no fue encontrado.");
-        volver();
+        normalizarLista();
         // El efecto depende del identificador inválido, no de la identidad del router.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [centroId, centroInvalido]);

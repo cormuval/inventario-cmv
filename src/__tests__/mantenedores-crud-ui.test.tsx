@@ -2,11 +2,11 @@ import * as React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const navigationMocks = vi.hoisted(() => ({ replace: vi.fn() }));
+const navigationMocks = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), back: vi.fn() }));
 const toastMocks = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
-    useRouter: () => ({ replace: navigationMocks.replace, push: vi.fn() }),
+    useRouter: () => navigationMocks,
     useSearchParams: () => new URLSearchParams(window.location.search)
 }));
 
@@ -152,6 +152,18 @@ describe("Mantenedores CRUD - Componentes UI", () => {
     });
 
     describe("Detalle del centro", () => {
+        it("abre el detalle agregándolo al historial", () => {
+            window.history.replaceState({}, "", "/mantenedores?tab=centros");
+            renderTabs();
+
+            fireEvent.click(screen.getByRole("button", { name: "Administrar CESFAM Barón" }));
+
+            expect(navigationMocks.push).toHaveBeenCalledWith(
+                "/mantenedores?tab=centros&centroId=c-1",
+                { scroll: false }
+            );
+        });
+
         it("muestra solo las bodegas del centro y permite volver", () => {
             window.history.replaceState({}, "", "/mantenedores?tab=centros&centroId=c-1");
             renderTabs();
@@ -161,10 +173,7 @@ describe("Mantenedores CRUD - Componentes UI", () => {
             expect(screen.queryByText("Bodega Periférica Esperanza")).not.toBeInTheDocument();
 
             fireEvent.click(screen.getByRole("button", { name: /volver a centros/i }));
-            expect(navigationMocks.replace).toHaveBeenCalledWith(
-                "/mantenedores?tab=centros",
-                { scroll: false }
-            );
+            expect(navigationMocks.back).toHaveBeenCalledTimes(1);
         });
 
         it("vuelve a la lista e informa cuando centroId no existe", async () => {

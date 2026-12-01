@@ -2,7 +2,14 @@ import { Prisma, PrismaClient, type TipoBodega } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 // callbacks transaccionales de producción
-import { actualizarBodegaTransaccional } from "@/modules/mantenedores/utils/bodega-transaccional";
+import {
+    actualizarBodegaTransaccional,
+    cambiarEstadoBodegaTransaccional
+} from "@/modules/mantenedores/utils/bodega-transaccional";
+import {
+    cambiarCentroTransaccional,
+    crearBodegaTransaccional
+} from "@/modules/mantenedores/utils/centro-transaccional";
 import { crearOrdenEntradaTransaccional } from "@/modules/orden-entrada/utils/orden-entrada-transaccional";
 import { confirmarRecepcionPrestamoTransaccional } from "@/modules/orden-entrada/utils/recepcion-prestamo-transaccional";
 import {
@@ -544,6 +551,82 @@ describe.sequential("compatibilidad de stock bajo concurrencia MySQL", () => {
             { tipo: "ASEO", cantidad: null },
             { tipo: "CLINICA", cantidad: 5 }
         ]).toContainEqual({ tipo: bodega.tipo, cantidad: stock?.cantidadDisponible ?? null });
+    });
+
+    it("entrada y desactivación simultáneas: nunca dejan stock en una bodega inactiva", async () => {
+        const escenario = await crearEscenarioBase();
+        const resultado = await competirDesdeBarrera(
+            movimientoDb,
+            (tx) => entradaManual(tx, escenario),
+            reclasificacionDb,
+            (tx) => cambiarEstadoBodegaTransaccional(tx, { id: escenario.bodegaUnoId, estado: false })
+        );
+
+        expectLockWaitProteccionStock(resultado.lockWait);
+        expect([resultado.primaria.status, resultado.secundaria.status].sort()).toEqual(["fulfilled", "rejected"]);
+        const bodega = await movimientoDb.bodega.findUniqueOrThrow({ where: { id: escenario.bodegaUnoId } });
+        const stock = await movimientoDb.stock.findFirst({ where: { bodegaId: escenario.bodegaUnoId } });
+        expect([
+            { estado: true, cantidad: 5 },
+            { estado: false, cantidad: null }
+        ]).toContainEqual({ estado: bodega.estado, cantidad: stock?.cantidadDisponible ?? null });
+    });
+
+    it("desactivar centro y crear bodega simultáneamente conservan una relación válida", async () => {
+        const centro = await movimientoDb.centro.create({
+            data: { id: "centro-carrera-crear", nombre: "Centro Carrera Crear", estado: true }
+        });
+        const resultado = await competirDesdeBarrera(
+            movimientoDb,
+            (tx) => cambiarCentroTransaccional(tx, { id: centro.id, estado: false }),
+            reclasificacionDb,
+            (tx) => crearBodegaTransaccional(tx, {
+                nombre: "Bodega Carrera",
+                centroId: centro.id,
+                tipo: "CLINICA",
+                estado: true
+            })
+        );
+
+        expectLockWaitProteccionStock(resultado.lockWait);
+        expect([resultado.primaria.status, resultado.secundaria.status].sort()).toEqual(["fulfilled", "rejected"]);
+        const [centroFinal, bodegas] = await Promise.all([
+            movimientoDb.centro.findUniqueOrThrow({ where: { id: centro.id } }),
+            movimientoDb.bodega.findMany({ where: { centroId: centro.id } })
+        ]);
+        expect([
+            { centroActivo: false, bodegasActivas: 0 },
+            { centroActivo: true, bodegasActivas: 1 }
+        ]).toContainEqual({
+            centroActivo: centroFinal.estado,
+            bodegasActivas: bodegas.filter((bodega) => bodega.estado).length
+        });
+    });
+
+    it("desactivar centro y activar bodega simultáneamente conservan una relación válida", async () => {
+        const centro = await movimientoDb.centro.create({
+            data: { id: "centro-carrera-activar", nombre: "Centro Carrera Activar", estado: true }
+        });
+        const bodega = await movimientoDb.bodega.create({
+            data: { id: "bodega-carrera-activar", nombre: "Bodega Carrera", centroId: centro.id, tipo: "CLINICA", estado: false }
+        });
+        const resultado = await competirDesdeBarrera(
+            movimientoDb,
+            (tx) => cambiarCentroTransaccional(tx, { id: centro.id, estado: false }),
+            reclasificacionDb,
+            (tx) => cambiarEstadoBodegaTransaccional(tx, { id: bodega.id, estado: true })
+        );
+
+        expectLockWaitProteccionStock(resultado.lockWait);
+        expect([resultado.primaria.status, resultado.secundaria.status].sort()).toEqual(["fulfilled", "rejected"]);
+        const [centroFinal, bodegaFinal] = await Promise.all([
+            movimientoDb.centro.findUniqueOrThrow({ where: { id: centro.id } }),
+            movimientoDb.bodega.findUniqueOrThrow({ where: { id: bodega.id } })
+        ]);
+        expect([
+            { centroActivo: false, bodegaActiva: false },
+            { centroActivo: true, bodegaActiva: true }
+        ]).toContainEqual({ centroActivo: centroFinal.estado, bodegaActiva: bodegaFinal.estado });
     });
 
     it("reclasificación primero: la entrada espera, relee el tipo y rechaza sin escrituras", async () => {

@@ -868,6 +868,9 @@ describe("Mantenedores CRUD - Server Actions", () => {
                 bodegaId: "b-1",
                 cantidadDisponible: 15
             } as never);
+            vi.mocked(bloquearBodegasPorId).mockResolvedValue(new Map([
+                ["b-1", { centroId: "c-1", tipo: "CLINICA", estado: true }]
+            ]));
 
             const fd = new FormData();
             fd.set("id", "b-1");
@@ -880,6 +883,51 @@ describe("Mantenedores CRUD - Server Actions", () => {
             expect(res.ok).toBe(false);
             expect(res.message).toContain("mantiene existencias de stock disponibles");
             expect(prisma.bodega.update).not.toHaveBeenCalled();
+        });
+
+        it("editarBodega: relee el stock después de bloquear la bodega dentro de la transacción", async () => {
+            const operaciones: string[] = [];
+            const tx = {
+                stock: {
+                    findFirst: vi.fn(async () => {
+                        operaciones.push("leer stock");
+                        return { id: "stock-concurrente" };
+                    }),
+                    findMany: vi.fn()
+                },
+                bodega: {
+                    update: vi.fn(async () => {
+                        operaciones.push("actualizar bodega");
+                        return { id: "b-1" };
+                    })
+                }
+            };
+            vi.mocked(prisma.bodega.findUnique).mockResolvedValue({
+                id: "b-1",
+                nombre: "Bodega Farmacia",
+                centroId: "c-1",
+                tipo: "CLINICA",
+                estado: true
+            } as never);
+            vi.mocked(prisma.stock.findFirst).mockResolvedValue(null);
+            vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback) => callback(tx as never));
+            vi.mocked(bloquearBodegasPorId).mockImplementationOnce(async () => {
+                operaciones.push("bloquear bodega");
+                return new Map([["b-1", { centroId: "c-1", tipo: "CLINICA", estado: true }]]);
+            });
+
+            const fd = new FormData();
+            fd.set("id", "b-1");
+            fd.set("nombre", "Bodega Farmacia");
+            fd.set("centroId", "c-1");
+            fd.set("tipo", "CLINICA");
+
+            const res = await editarBodega(initialActionState, fd);
+
+            expect(res.ok).toBe(false);
+            expect(res.message).toContain("mantiene existencias de stock disponibles");
+            expect(operaciones).toEqual(["bloquear bodega", "leer stock"]);
+            expect(tx.bodega.update).not.toHaveBeenCalled();
         });
 
         it("toggleEstadoBodega: desactiva bodega si no mantiene existencias de stock", async () => {
@@ -902,6 +950,48 @@ describe("Mantenedores CRUD - Server Actions", () => {
                 where: { id: "b-1" },
                 data: { estado: false }
             });
+        });
+
+        it("toggleEstadoBodega: bloquea y relee el stock antes de desactivar en la misma transacción", async () => {
+            const operaciones: string[] = [];
+            const tx = {
+                stock: {
+                    findFirst: vi.fn(async () => {
+                        operaciones.push("leer stock");
+                        return { id: "stock-concurrente" };
+                    })
+                },
+                bodega: {
+                    update: vi.fn(async () => {
+                        operaciones.push("desactivar bodega");
+                        return { id: "b-1" };
+                    })
+                }
+            };
+            vi.mocked(prisma.bodega.findUnique).mockResolvedValue({
+                id: "b-1",
+                nombre: "Bodega Farmacia",
+                centroId: "c-1",
+                tipo: "CLINICA",
+                estado: true
+            } as never);
+            vi.mocked(prisma.stock.findFirst).mockResolvedValue(null);
+            vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback) => callback(tx as never));
+            vi.mocked(bloquearBodegasPorId).mockImplementationOnce(async () => {
+                operaciones.push("bloquear bodega");
+                return new Map([["b-1", { centroId: "c-1", tipo: "CLINICA", estado: true }]]);
+            });
+
+            const fd = new FormData();
+            fd.set("id", "b-1");
+            fd.set("estado", "false");
+
+            const res = await toggleEstadoBodega(initialActionState, fd);
+
+            expect(res.ok).toBe(false);
+            expect(res.message).toContain("mantiene existencias de stock disponibles");
+            expect(operaciones).toEqual(["bloquear bodega", "leer stock"]);
+            expect(tx.bodega.update).not.toHaveBeenCalled();
         });
 
         it("toggleEstadoBodega: rechaza activar una bodega si el centro está inactivo", async () => {
