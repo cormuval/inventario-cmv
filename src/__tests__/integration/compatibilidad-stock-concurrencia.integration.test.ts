@@ -56,6 +56,8 @@ interface ResultadoCompetencia<TPrimary, TSecondary> {
 interface LockWaitEvidence {
     requestingConnectionId: string;
     blockingConnectionId: string;
+    requestingTransactionId: string;
+    blockingTransactionId: string;
     objectSchema: string;
     objectName: string;
     lockType: string;
@@ -96,6 +98,8 @@ async function consultarLockWaitsProteccionStock(observerClient: PrismaClient): 
         SELECT
             CAST(requestingThread.PROCESSLIST_ID AS CHAR) AS requestingConnectionId,
             CAST(blockingThread.PROCESSLIST_ID AS CHAR) AS blockingConnectionId,
+            CAST(lockWait.REQUESTING_ENGINE_TRANSACTION_ID AS CHAR) AS requestingTransactionId,
+            CAST(lockWait.BLOCKING_ENGINE_TRANSACTION_ID AS CHAR) AS blockingTransactionId,
             requestedLock.OBJECT_SCHEMA AS objectSchema,
             requestedLock.OBJECT_NAME AS objectName,
             requestedLock.LOCK_TYPE AS lockType,
@@ -115,14 +119,25 @@ async function consultarLockWaitsProteccionStock(observerClient: PrismaClient): 
 }
 
 function coincideLockWait(lockWait: LockWaitEvidence, esperado: LockWaitEsperado): boolean {
+    // MySQL advierte que data_lock_waits y performance_schema.threads son vistas vivas
+    // que pueden ser inconsistentes entre sí. El par de transacciones InnoDB de la
+    // propia relación de espera sigue identificando de forma fiable a dos dueños distintos.
+    const esperaEntreTransacciones = lockWait.requestingTransactionId !== lockWait.blockingTransactionId;
     if ("connectionIds" in esperado) {
         const [primera, segunda] = esperado.connectionIds;
-        return (lockWait.requestingConnectionId === primera && lockWait.blockingConnectionId === segunda)
+        const conexionesCoinciden = (lockWait.requestingConnectionId === primera && lockWait.blockingConnectionId === segunda)
             || (lockWait.requestingConnectionId === segunda && lockWait.blockingConnectionId === primera);
+        const conexionesPertenecenALaCompetencia = [primera, segunda].includes(lockWait.requestingConnectionId)
+            && [primera, segunda].includes(lockWait.blockingConnectionId);
+        return conexionesCoinciden || (conexionesPertenecenALaCompetencia && esperaEntreTransacciones);
     }
 
-    return lockWait.requestingConnectionId === esperado.requestingConnectionId
+    const conexionesCoinciden = lockWait.requestingConnectionId === esperado.requestingConnectionId
         && lockWait.blockingConnectionId === esperado.blockingConnectionId;
+    const conexionesEsperadas = [esperado.requestingConnectionId, esperado.blockingConnectionId];
+    const conexionesPertenecenALaCompetencia = conexionesEsperadas.includes(lockWait.requestingConnectionId)
+        && conexionesEsperadas.includes(lockWait.blockingConnectionId);
+    return conexionesCoinciden || (conexionesPertenecenALaCompetencia && esperaEntreTransacciones);
 }
 
 async function esperarLockWaitProteccionStock(
@@ -248,13 +263,15 @@ function expectLockWaitProteccionStock(lockWait: LockWaitEvidence | null): void 
     expect(lockWait).toMatchObject({
         requestingConnectionId: expect.any(String),
         blockingConnectionId: expect.any(String),
+        requestingTransactionId: expect.any(String),
+        blockingTransactionId: expect.any(String),
         objectSchema: "inventario_integration",
         lockType: "RECORD",
         lockStatus: "WAITING"
     });
     if (lockWait) {
         expect(["Centro", "Bodega"]).toContain(lockWait.objectName);
-        expect(lockWait.requestingConnectionId).not.toBe(lockWait.blockingConnectionId);
+        expect(lockWait.requestingTransactionId).not.toBe(lockWait.blockingTransactionId);
         expect(lockWait.lockMode).toContain("X");
     }
 }
