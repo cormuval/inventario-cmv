@@ -56,6 +56,26 @@ describe("crearOrdenSalidaSchema - validaciones sanitarias", () => {
         expect(crearOrdenSalidaSchema.safeParse({ ...base, fecha: new Date(instanteFuturoChile) }).success).toBe(false);
     });
 
+    it("rechaza datetimes sin zona horaria explícita", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-03T01:30:00.000Z"));
+        const resultado = crearOrdenSalidaSchema.safeParse({
+            fecha: "2026-12-03T00:15:00",
+            bodegaId: "bodega-1",
+            centroId: "centro-1",
+            tipoSalida: "Consumo Interno",
+            destino: "Box 3 CESFAM",
+            detalles: [{
+                productoId: 1,
+                cantidad: 1,
+                lote: "LOT-VIGENTE",
+                fechaCaducidad: new Date("2028-12-31T00:00:00.000Z")
+            }]
+        });
+
+        expect(resultado.success).toBe(false);
+    });
+
     it("rechaza salida 'Consumo Interno' si contiene un lote caducado", () => {
         const payload = {
             fecha: hoy,

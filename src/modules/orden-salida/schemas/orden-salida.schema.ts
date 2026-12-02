@@ -28,6 +28,9 @@ function normalizarFechaCalendarioSalida(fecha: string | Date): string | null {
     if (typeof fecha === "string" && /^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
         return fecha;
     }
+    if (typeof fecha === "string" && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(fecha)) {
+        return null;
+    }
 
     const instante = fecha instanceof Date ? fecha : new Date(fecha);
     return Number.isNaN(instante.getTime()) ? null : obtenerFechaCalendarioChile(instante);

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useActionState, useEffect, useMemo, useRef, useState } from "react";
+import React, { startTransition, useActionState, useEffect, useMemo, useRef, useState } from "react";
 import type { Bodega, Centro, Unidad } from "@prisma/client";
 import { toast } from "sonner";
 
@@ -53,7 +53,7 @@ export function OrdenSalidaForm({
     errorLotes?: string;
     puedeFiltrarCentro?: boolean;
 }): React.ReactElement {
-    const [state, formAction] = useActionState(crearOrdenSalida, initialActionState);
+    const [state, formAction, pendiente] = useActionState(crearOrdenSalida, initialActionState);
     const formRef = useRef<HTMLFormElement>(null);
     const ultimoExitoProcesadoRef = useRef<string | null>(null);
     const fechaMaxima = obtenerFechaCalendarioChile();
@@ -247,8 +247,16 @@ export function OrdenSalidaForm({
         setResetKey((actual) => actual + 1);
     }
 
+    function enviarFormulario(event: React.FormEvent<HTMLFormElement>): void {
+        event.preventDefault();
+        const datos = new FormData(event.currentTarget);
+        startTransition(() => {
+            formAction(datos);
+        });
+    }
+
     return (
-        <form ref={formRef} action={formAction} className="grid gap-3 md:grid-cols-3">
+        <form ref={formRef} onSubmit={enviarFormulario} className="grid gap-3 md:grid-cols-3">
             {state.ok && state.codigoRecepcion && (
                 <div className="md:col-span-3 rounded-lg border border-teal-200 bg-teal-50 p-4 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
@@ -540,7 +548,7 @@ export function OrdenSalidaForm({
                 </p>
             )}
             <div className="flex items-center gap-3 md:col-span-3">
-                <FormSubmit label="Registrar salida" />
+                <FormSubmit label="Registrar salida" pending={pendiente} />
                 <ActionMessage state={state} enlaceExito={{ href: "/salidas/registros", etiqueta: "Ver registros de salida" }} />
             </div>
         </form>
