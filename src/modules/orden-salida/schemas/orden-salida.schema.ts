@@ -4,7 +4,37 @@ import { z } from "zod";
 import { TIPOS_SALIDA } from "@/modules/orden-salida/constants/destinos";
 
 // utils
-import { validarFechaSalida, esLoteCaducado, esLoteCaducidadProximaSieteDias } from "@/modules/stock/utils/movimientos";
+import { esLoteCaducado, esLoteCaducidadProximaSieteDias } from "@/modules/stock/utils/movimientos";
+import { obtenerFechaCalendarioChile, validarFechaCalendarioSalida } from "@/shared/utils/fechas";
+
+const fechaSalidaSchema = z.union([z.string().trim(), z.date()])
+    .refine(
+        (fecha) => validarEntradaFechaSalida(fecha),
+        { message: "La fecha debe estar entre hoy y los ultimos 7 dias." }
+    )
+    .transform((fecha) => convertirEntradaFechaSalida(fecha));
+
+function validarEntradaFechaSalida(fecha: string | Date): boolean {
+    const fechaCalendario = normalizarFechaCalendarioSalida(fecha);
+    return fechaCalendario !== null && validarFechaCalendarioSalida(fechaCalendario);
+}
+
+function convertirEntradaFechaSalida(fecha: string | Date): Date {
+    const fechaCalendario = normalizarFechaCalendarioSalida(fecha);
+    return new Date(`${fechaCalendario}T00:00:00.000Z`);
+}
+
+function normalizarFechaCalendarioSalida(fecha: string | Date): string | null {
+    if (typeof fecha === "string" && /^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+        return fecha;
+    }
+    if (typeof fecha === "string" && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(fecha)) {
+        return null;
+    }
+
+    const instante = fecha instanceof Date ? fecha : new Date(fecha);
+    return Number.isNaN(instante.getTime()) ? null : obtenerFechaCalendarioChile(instante);
+}
 
 export const ordenSalidaDetalleSchema = z.object({
     productoId: z.coerce.number().int().positive(),
@@ -14,9 +44,7 @@ export const ordenSalidaDetalleSchema = z.object({
 });
 
 export const crearOrdenSalidaSchema = z.object({
-    fecha: z.coerce.date().refine((fecha) => validarFechaSalida(fecha), {
-        message: "La fecha debe estar entre hoy y los ultimos 7 dias."
-    }),
+    fecha: fechaSalidaSchema,
     bodegaId: z.string().min(1),
     bodegaDestinoId: z.string().optional(),
     centroId: z.string().min(1),

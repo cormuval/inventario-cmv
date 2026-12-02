@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useActionState, useEffect, useMemo, useState } from "react";
+import React, { startTransition, useActionState, useEffect, useMemo, useRef, useState } from "react";
 import type { Bodega, Centro, Unidad } from "@prisma/client";
 import { toast } from "sonner";
 
@@ -24,8 +24,8 @@ import { TIPOS_SALIDA, clasificarUnidadesSalida } from "@/modules/orden-salida/c
 import { initialActionState } from "@/shared/types/action-state";
 
 // utils
-import { toDateInputValue } from "@/shared/utils/format";
 import { esProductoCompatibleConBodega } from "@/shared/utils/compatibilidad-bodega-producto";
+import { obtenerFechaCalendarioChile, restarDiasFechaCalendario } from "@/shared/utils/fechas";
 
 // types
 import type { StockDisponible } from "@/modules/orden-salida/types/stock-disponible";
@@ -53,29 +53,38 @@ export function OrdenSalidaForm({
     errorLotes?: string;
     puedeFiltrarCentro?: boolean;
 }): React.ReactElement {
-    const [state, formAction] = useActionState(crearOrdenSalida, initialActionState);
-    const [fecha, setFecha] = useState(toDateInputValue());
-    const [centroSeleccionado, setCentroSeleccionado] = useState(centroId ?? centros[0]?.id ?? "");
+    const [state, formAction, pendiente] = useActionState(crearOrdenSalida, initialActionState);
+    const formRef = useRef<HTMLFormElement>(null);
+    const ultimoExitoProcesadoRef = useRef<string | null>(null);
+    const fechaMaxima = obtenerFechaCalendarioChile();
+    const fechaMinima = restarDiasFechaCalendario(fechaMaxima, 7);
+    const centroInicial = centroId ?? centros[0]?.id ?? "";
+    const bodegasIniciales = bodegas.filter((bodega) => bodega.centroId === centroInicial);
+    const bodegaInicial = bodegaIdProp
+        ? (bodegasIniciales.some((bodega) => bodega.id === bodegaIdProp) ? bodegaIdProp : "")
+        : (bodegasIniciales[0]?.id ?? "");
+    const [fecha, setFecha] = useState(fechaMaxima);
+    const [centroSeleccionado, setCentroSeleccionado] = useState(centroInicial);
     const bodegasFiltradas = bodegas.filter((bodega) => bodega.centroId === centroSeleccionado);
-    const [bodegaId, setBodegaId] = useState(bodegaIdProp ?? bodegasFiltradas[0]?.id ?? "");
+    const [bodegaId, setBodegaId] = useState(bodegaInicial);
     const [lotes, setLotes] = useState<StockDisponible[]>(stocks);
     const [cargandoLotes, setCargandoLotes] = useState(false);
     const [recargas, setRecargas] = useState(0);
     const [resetKey, setResetKey] = useState(0);
     const [lineasSeleccionadas, setLineasSeleccionadas] = useState<string[]>([]);
+    const { consumo: opcionesConsumo, merma: opcionesMerma } = useMemo(
+        () => clasificarUnidadesSalida(unidades),
+        [unidades]
+    );
+    const [destinoConsumoMerma, setDestinoConsumoMerma] = useState(opcionesConsumo[0] ?? "");
+    const [correoDestino, setCorreoDestino] = useState("");
+    const [advertenciaCaducidadAceptada, setAdvertenciaCaducidadAceptada] = useState(false);
 
     useEffect(() => {
         if (errorLotes) {
             toast.error(errorLotes);
         }
     }, [errorLotes]);
-
-    useEffect(() => {
-        if (state.ok) {
-            setFecha(toDateInputValue());
-            setRecargas((actual) => actual + 1);
-        }
-    }, [state]);
 
     useEffect(() => {
         if (!bodegaId) {
@@ -164,10 +173,28 @@ export function OrdenSalidaForm({
         && bodegaDestinoOtroCentroId.length > 0
         && Boolean(bodegaDestinoOtroCentro);
 
-    const { consumo: opcionesConsumo, merma: opcionesMerma } = useMemo(
-        () => clasificarUnidadesSalida(unidades),
-        [unidades]
-    );
+    useEffect(() => {
+        const identificadorExito = state.id ?? state.ordenId;
+        if (!state.ok || !identificadorExito || ultimoExitoProcesadoRef.current === identificadorExito) {
+            return;
+        }
+
+        ultimoExitoProcesadoRef.current = identificadorExito;
+        formRef.current?.reset();
+        setFecha(fechaMaxima);
+        setCentroSeleccionado(centroInicial);
+        setBodegaId(bodegaInicial);
+        setTipoSalida("Consumo Interno");
+        setBodegaDestinoId("");
+        setCentroDestinoId(otrosCentrosDisponibles[0]?.id ?? "");
+        setBodegaDestinoOtroCentroId("");
+        setDestinoConsumoMerma(opcionesConsumo[0] ?? "");
+        setCorreoDestino("");
+        setAdvertenciaCaducidadAceptada(false);
+        setLineasSeleccionadas([]);
+        setResetKey((actual) => actual + 1);
+        setRecargas((actual) => actual + 1);
+    }, [state, fechaMaxima, centroInicial, bodegaInicial, otrosCentrosDisponibles, opcionesConsumo]);
 
     useEffect(() => {
         if (bodegaDestinoId && !bodegasDestinoDisponibles.some((b) => b.id === bodegaDestinoId)) {
@@ -206,6 +233,12 @@ export function OrdenSalidaForm({
             setLineasSeleccionadas([]);
             setResetKey((actual) => actual + 1);
         }
+        setDestinoConsumoMerma(
+            nuevoTipoSalida.trim().toLowerCase() === "merma"
+                ? (opcionesMerma[0] ?? "")
+                : (opcionesConsumo[0] ?? "")
+        );
+        setAdvertenciaCaducidadAceptada(false);
         setTipoSalida(nuevoTipoSalida);
     }
 
@@ -214,8 +247,16 @@ export function OrdenSalidaForm({
         setResetKey((actual) => actual + 1);
     }
 
+    function enviarFormulario(event: React.FormEvent<HTMLFormElement>): void {
+        event.preventDefault();
+        const datos = new FormData(event.currentTarget);
+        startTransition(() => {
+            formAction(datos);
+        });
+    }
+
     return (
-        <form action={formAction} className="grid gap-3 md:grid-cols-3">
+        <form ref={formRef} onSubmit={enviarFormulario} className="grid gap-3 md:grid-cols-3">
             {state.ok && state.codigoRecepcion && (
                 <div className="md:col-span-3 rounded-lg border border-teal-200 bg-teal-50 p-4 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
@@ -255,6 +296,8 @@ export function OrdenSalidaForm({
                 <Input
                     type="date"
                     name="fecha"
+                    min={fechaMinima}
+                    max={fechaMaxima}
                     value={fecha}
                     onChange={(event) => setFecha(event.currentTarget.value)}
                     required
@@ -292,6 +335,7 @@ export function OrdenSalidaForm({
                     value={bodegaId}
                     onChange={(event) => cambiarBodegaOrigen(event.currentTarget.value)}
                 >
+                    {!bodegaId && bodegasFiltradas.length > 0 && <option value="">Seleccione una bodega</option>}
                     {bodegasFiltradas.length === 0 && <option value="">Sin bodegas disponibles</option>}
                     {bodegasFiltradas.map((bodega) => (
                         <option key={bodega.id} value={bodega.id}>
@@ -397,7 +441,13 @@ export function OrdenSalidaForm({
             ) : esMerma ? (
                 <label className="space-y-1 text-sm">
                     <span>Causal / Justificación sanitaria *</span>
-                    <Select key="merma" name="destino" required defaultValue={opcionesMerma[0] ?? ""}>
+                    <Select
+                        key="merma"
+                        name="destino"
+                        required
+                        value={destinoConsumoMerma}
+                        onChange={(event) => setDestinoConsumoMerma(event.currentTarget.value)}
+                    >
                         {opcionesMerma.length === 0 && (
                             <option value="">No hay causales de merma en Mantenedores &gt; Unidades</option>
                         )}
@@ -411,7 +461,13 @@ export function OrdenSalidaForm({
             ) : (
                 <label className="space-y-1 text-sm">
                     <span>Servicio / Unidad clínica destino *</span>
-                    <Select key="consumo-interno" name="destino" required defaultValue={opcionesConsumo[0] ?? ""}>
+                    <Select
+                        key="consumo-interno"
+                        name="destino"
+                        required
+                        value={destinoConsumoMerma}
+                        onChange={(event) => setDestinoConsumoMerma(event.currentTarget.value)}
+                    >
                         {opcionesConsumo.length === 0 && (
                             <option value="">No hay unidades clínicas en Mantenedores &gt; Unidades</option>
                         )}
@@ -425,7 +481,13 @@ export function OrdenSalidaForm({
             )}
             <label className="space-y-1 text-sm">
                 <span>Correo destino</span>
-                <Input type="email" name="correoDestino" placeholder="Opcional" />
+                <Input
+                    type="email"
+                    name="correoDestino"
+                    placeholder="Opcional"
+                    value={correoDestino}
+                    onChange={(event) => setCorreoDestino(event.currentTarget.value)}
+                />
             </label>
 
             {esOtrosCentros && (
@@ -435,6 +497,8 @@ export function OrdenSalidaForm({
                         id="advertenciaCaducidadAceptada"
                         name="advertenciaCaducidadAceptada"
                         value="true"
+                        checked={advertenciaCaducidadAceptada}
+                        onChange={(event) => setAdvertenciaCaducidadAceptada(event.currentTarget.checked)}
                         className="mt-0.5 rounded border-amber-300 text-amber-600 focus:ring-amber-500"
                     />
                     <label htmlFor="advertenciaCaducidadAceptada" className="cursor-pointer select-none">
@@ -484,7 +548,7 @@ export function OrdenSalidaForm({
                 </p>
             )}
             <div className="flex items-center gap-3 md:col-span-3">
-                <FormSubmit label="Registrar salida" />
+                <FormSubmit label="Registrar salida" pending={pendiente} />
                 <ActionMessage state={state} enlaceExito={{ href: "/salidas/registros", etiqueta: "Ver registros de salida" }} />
             </div>
         </form>
