@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useActionState, useEffect, useMemo, useState } from "react";
+import React, { useActionState, useEffect, useMemo, useRef, useState } from "react";
 import type { Bodega, Centro, Unidad } from "@prisma/client";
 import { toast } from "sonner";
 
@@ -54,12 +54,16 @@ export function OrdenSalidaForm({
     puedeFiltrarCentro?: boolean;
 }): React.ReactElement {
     const [state, formAction] = useActionState(crearOrdenSalida, initialActionState);
+    const formRef = useRef<HTMLFormElement>(null);
     const fechaMaxima = obtenerRangoHoyChile().fechaInicioLocal.slice(0, 10);
     const fechaMinima = restarDiasFechaCalendario(fechaMaxima, 7);
+    const centroInicial = centroId ?? centros[0]?.id ?? "";
+    const bodegasIniciales = bodegas.filter((bodega) => bodega.centroId === centroInicial);
+    const bodegaInicial = bodegaIdProp ?? bodegasIniciales[0]?.id ?? "";
     const [fecha, setFecha] = useState(fechaMaxima);
-    const [centroSeleccionado, setCentroSeleccionado] = useState(centroId ?? centros[0]?.id ?? "");
+    const [centroSeleccionado, setCentroSeleccionado] = useState(centroInicial);
     const bodegasFiltradas = bodegas.filter((bodega) => bodega.centroId === centroSeleccionado);
-    const [bodegaId, setBodegaId] = useState(bodegaIdProp ?? bodegasFiltradas[0]?.id ?? "");
+    const [bodegaId, setBodegaId] = useState(bodegaInicial);
     const [lotes, setLotes] = useState<StockDisponible[]>(stocks);
     const [cargandoLotes, setCargandoLotes] = useState(false);
     const [recargas, setRecargas] = useState(0);
@@ -71,13 +75,6 @@ export function OrdenSalidaForm({
             toast.error(errorLotes);
         }
     }, [errorLotes]);
-
-    useEffect(() => {
-        if (state.ok) {
-            setFecha(fechaMaxima);
-            setRecargas((actual) => actual + 1);
-        }
-    }, [state, fechaMaxima]);
 
     useEffect(() => {
         if (!bodegaId) {
@@ -166,6 +163,24 @@ export function OrdenSalidaForm({
         && bodegaDestinoOtroCentroId.length > 0
         && Boolean(bodegaDestinoOtroCentro);
 
+    useEffect(() => {
+        if (!state.ok) {
+            return;
+        }
+
+        formRef.current?.reset();
+        setFecha(fechaMaxima);
+        setCentroSeleccionado(centroInicial);
+        setBodegaId(bodegaInicial);
+        setTipoSalida("Consumo Interno");
+        setBodegaDestinoId("");
+        setCentroDestinoId(otrosCentrosDisponibles[0]?.id ?? "");
+        setBodegaDestinoOtroCentroId("");
+        setLineasSeleccionadas([]);
+        setResetKey((actual) => actual + 1);
+        setRecargas((actual) => actual + 1);
+    }, [state, fechaMaxima, centroInicial, bodegaInicial, otrosCentrosDisponibles]);
+
     const { consumo: opcionesConsumo, merma: opcionesMerma } = useMemo(
         () => clasificarUnidadesSalida(unidades),
         [unidades]
@@ -217,7 +232,7 @@ export function OrdenSalidaForm({
     }
 
     return (
-        <form action={formAction} className="grid gap-3 md:grid-cols-3">
+        <form ref={formRef} action={formAction} className="grid gap-3 md:grid-cols-3">
             {state.ok && state.codigoRecepcion && (
                 <div className="md:col-span-3 rounded-lg border border-teal-200 bg-teal-50 p-4 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
                     <div className="flex items-center gap-3">

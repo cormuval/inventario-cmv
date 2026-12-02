@@ -14,6 +14,22 @@ const estadoAccion = vi.hoisted(() => ({
     actual: { ok: false, message: "" } as ActionState
 }));
 
+const centro = { id: "c1", nombre: "CESFAM Barón", estado: true };
+const bodega = { id: "b1", nombre: "Farmacia", centroId: "c1", tipo: "CLINICA" as const, estado: true };
+const bodegaSecundaria = { id: "b2", nombre: "Dental", centroId: "c1", tipo: "CLINICA" as const, estado: true };
+const stock = {
+    id: "stock-1",
+    productoId: 10,
+    bodegaId: "b1",
+    cantidadDisponible: 20,
+    fechaUltimaActualizacion: new Date("2026-11-01T12:00:00.000Z"),
+    stockMinimo: 0,
+    lote: "LOTE-1",
+    fechaCaducidad: new Date("2028-12-31T00:00:00.000Z"),
+    producto: { descripcion: "Jeringa", linea: "INSUMOS" },
+    bodega: { nombre: "Farmacia" }
+};
+
 vi.mock("react", async (importOriginal) => {
     const react = await importOriginal<typeof import("react")>();
     return {
@@ -42,8 +58,6 @@ describe("OrdenSalidaForm — reinicio después de registrar", () => {
     it("limita la fecha desde siete días atrás hasta hoy", () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date("2026-12-02T15:00:00.000Z"));
-        const centro = { id: "c1", nombre: "CESFAM Barón", estado: true };
-        const bodega = { id: "b1", nombre: "Farmacia", centroId: "c1", tipo: "CLINICA" as const, estado: true };
 
         render(<OrdenSalidaForm centros={[centro]} bodegas={[bodega]} stocks={[]} centroId="c1" bodegaId="b1" />);
 
@@ -54,8 +68,6 @@ describe("OrdenSalidaForm — reinicio después de registrar", () => {
     it("usa el día vigente en Chile aunque UTC ya esté en el día siguiente", () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date("2026-12-03T01:30:00.000Z"));
-        const centro = { id: "c1", nombre: "CESFAM Barón", estado: true };
-        const bodega = { id: "b1", nombre: "Farmacia", centroId: "c1", tipo: "CLINICA" as const, estado: true };
 
         render(<OrdenSalidaForm centros={[centro]} bodegas={[bodega]} stocks={[]} centroId="c1" bodegaId="b1" />);
 
@@ -65,8 +77,6 @@ describe("OrdenSalidaForm — reinicio después de registrar", () => {
     });
 
     it("restablece la fecha actual después de registros consecutivos", async () => {
-        const centro = { id: "c1", nombre: "CESFAM Barón", estado: true };
-        const bodega = { id: "b1", nombre: "Farmacia", centroId: "c1", tipo: "CLINICA" as const, estado: true };
         const { rerender } = render(
             <OrdenSalidaForm centros={[centro]} bodegas={[bodega]} stocks={[]} centroId="c1" bodegaId="b1" />
         );
@@ -88,5 +98,84 @@ describe("OrdenSalidaForm — reinicio después de registrar", () => {
         });
 
         await waitFor(() => expect(screen.getByLabelText(/^Fecha$/i)).toHaveValue(toDateInputValue()));
+    });
+
+    it("limpia los datos operativos y conserva la descarga PDF después del éxito", async () => {
+        const { rerender } = render(
+            <OrdenSalidaForm centros={[centro]} bodegas={[bodega]} stocks={[stock]} centroId="c1" bodegaId="b1" />
+        );
+
+        fireEvent.change(screen.getByLabelText(/tipo salida/i), { target: { value: "Merma" } });
+        fireEvent.change(screen.getByLabelText(/correo destino/i), { target: { value: "destino@cmvalparaiso.cl" } });
+        fireEvent.click(screen.getByRole("combobox", { name: /producto \/ lote disponible/i }));
+        fireEvent.click(screen.getByRole("option", { name: /LOTE-1/ }));
+        fireEvent.change(screen.getByLabelText(/cantidad/i), { target: { value: "10" } });
+
+        await act(async () => {
+            estadoAccion.actual = { ok: true, message: "Orden de salida registrada.", id: "sal-1" };
+            rerender(<OrdenSalidaForm centros={[centro]} bodegas={[bodega]} stocks={[stock]} centroId="c1" bodegaId="b1" />);
+        });
+
+        await waitFor(() => {
+            expect(screen.getByLabelText(/tipo salida/i)).toHaveValue("Consumo Interno");
+            expect(screen.getByLabelText(/correo destino/i)).toHaveValue("");
+            expect(screen.getByLabelText(/cantidad/i)).toHaveValue(1);
+            expect(document.querySelector<HTMLInputElement>("input[name='productoId']")).toHaveValue("");
+        });
+        expect(screen.getByText(/Salida registrada con éxito/i)).toBeInTheDocument();
+        expect(screen.getByText(/sal-1/i)).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /Descargar PDF/i })).toBeInTheDocument();
+    });
+
+    it("mantiene los datos ingresados cuando el registro falla", async () => {
+        const { rerender } = render(
+            <OrdenSalidaForm centros={[centro]} bodegas={[bodega]} stocks={[stock]} centroId="c1" bodegaId="b1" />
+        );
+
+        fireEvent.change(screen.getByLabelText(/tipo salida/i), { target: { value: "Merma" } });
+        fireEvent.change(screen.getByLabelText(/correo destino/i), { target: { value: "destino@cmvalparaiso.cl" } });
+        fireEvent.click(screen.getByRole("combobox", { name: /producto \/ lote disponible/i }));
+        fireEvent.click(screen.getByRole("option", { name: /LOTE-1/ }));
+        fireEvent.change(screen.getByLabelText(/cantidad/i), { target: { value: "10" } });
+
+        await act(async () => {
+            estadoAccion.actual = { ok: false, message: "No fue posible registrar la salida." };
+            rerender(<OrdenSalidaForm centros={[centro]} bodegas={[bodega]} stocks={[stock]} centroId="c1" bodegaId="b1" />);
+        });
+
+        expect(screen.getByLabelText(/tipo salida/i)).toHaveValue("Merma");
+        expect(screen.getByLabelText(/correo destino/i)).toHaveValue("destino@cmvalparaiso.cl");
+        expect(screen.getByLabelText(/cantidad/i)).toHaveValue(10);
+        expect(document.querySelector<HTMLInputElement>("input[name='productoId']")).toHaveValue("10");
+    });
+
+    it("reinicializa la bodega asignada después del éxito", async () => {
+        const { rerender } = render(
+            <OrdenSalidaForm
+                centros={[centro]}
+                bodegas={[bodega, bodegaSecundaria]}
+                stocks={[]}
+                centroId="c1"
+                bodegaId="b1"
+            />
+        );
+
+        fireEvent.change(screen.getByLabelText(/^Bodega$/i), { target: { value: "b2" } });
+
+        await act(async () => {
+            estadoAccion.actual = { ok: true, message: "Orden de salida registrada.", id: "sal-2" };
+            rerender(
+                <OrdenSalidaForm
+                    centros={[centro]}
+                    bodegas={[bodega, bodegaSecundaria]}
+                    stocks={[]}
+                    centroId="c1"
+                    bodegaId="b1"
+                />
+            );
+        });
+
+        await waitFor(() => expect(screen.getByLabelText(/^Bodega$/i)).toHaveValue("b1"));
+        expect(screen.getByRole("button", { name: /Descargar PDF/i })).toBeInTheDocument();
     });
 });
