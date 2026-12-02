@@ -72,6 +72,13 @@ export function OrdenSalidaForm({
     const [recargas, setRecargas] = useState(0);
     const [resetKey, setResetKey] = useState(0);
     const [lineasSeleccionadas, setLineasSeleccionadas] = useState<string[]>([]);
+    const { consumo: opcionesConsumo, merma: opcionesMerma } = useMemo(
+        () => clasificarUnidadesSalida(unidades),
+        [unidades]
+    );
+    const [destinoConsumoMerma, setDestinoConsumoMerma] = useState(opcionesConsumo[0] ?? "");
+    const [correoDestino, setCorreoDestino] = useState("");
+    const [advertenciaCaducidadAceptada, setAdvertenciaCaducidadAceptada] = useState(false);
 
     useEffect(() => {
         if (errorLotes) {
@@ -181,15 +188,13 @@ export function OrdenSalidaForm({
         setBodegaDestinoId("");
         setCentroDestinoId(otrosCentrosDisponibles[0]?.id ?? "");
         setBodegaDestinoOtroCentroId("");
+        setDestinoConsumoMerma(opcionesConsumo[0] ?? "");
+        setCorreoDestino("");
+        setAdvertenciaCaducidadAceptada(false);
         setLineasSeleccionadas([]);
         setResetKey((actual) => actual + 1);
         setRecargas((actual) => actual + 1);
-    }, [state, fechaMaxima, centroInicial, bodegaInicial, otrosCentrosDisponibles]);
-
-    const { consumo: opcionesConsumo, merma: opcionesMerma } = useMemo(
-        () => clasificarUnidadesSalida(unidades),
-        [unidades]
-    );
+    }, [state, fechaMaxima, centroInicial, bodegaInicial, otrosCentrosDisponibles, opcionesConsumo]);
 
     useEffect(() => {
         if (bodegaDestinoId && !bodegasDestinoDisponibles.some((b) => b.id === bodegaDestinoId)) {
@@ -228,6 +233,12 @@ export function OrdenSalidaForm({
             setLineasSeleccionadas([]);
             setResetKey((actual) => actual + 1);
         }
+        setDestinoConsumoMerma(
+            nuevoTipoSalida.trim().toLowerCase() === "merma"
+                ? (opcionesMerma[0] ?? "")
+                : (opcionesConsumo[0] ?? "")
+        );
+        setAdvertenciaCaducidadAceptada(false);
         setTipoSalida(nuevoTipoSalida);
     }
 
@@ -422,7 +433,13 @@ export function OrdenSalidaForm({
             ) : esMerma ? (
                 <label className="space-y-1 text-sm">
                     <span>Causal / Justificación sanitaria *</span>
-                    <Select key="merma" name="destino" required defaultValue={opcionesMerma[0] ?? ""}>
+                    <Select
+                        key="merma"
+                        name="destino"
+                        required
+                        value={destinoConsumoMerma}
+                        onChange={(event) => setDestinoConsumoMerma(event.currentTarget.value)}
+                    >
                         {opcionesMerma.length === 0 && (
                             <option value="">No hay causales de merma en Mantenedores &gt; Unidades</option>
                         )}
@@ -436,7 +453,13 @@ export function OrdenSalidaForm({
             ) : (
                 <label className="space-y-1 text-sm">
                     <span>Servicio / Unidad clínica destino *</span>
-                    <Select key="consumo-interno" name="destino" required defaultValue={opcionesConsumo[0] ?? ""}>
+                    <Select
+                        key="consumo-interno"
+                        name="destino"
+                        required
+                        value={destinoConsumoMerma}
+                        onChange={(event) => setDestinoConsumoMerma(event.currentTarget.value)}
+                    >
                         {opcionesConsumo.length === 0 && (
                             <option value="">No hay unidades clínicas en Mantenedores &gt; Unidades</option>
                         )}
@@ -450,7 +473,13 @@ export function OrdenSalidaForm({
             )}
             <label className="space-y-1 text-sm">
                 <span>Correo destino</span>
-                <Input type="email" name="correoDestino" placeholder="Opcional" />
+                <Input
+                    type="email"
+                    name="correoDestino"
+                    placeholder="Opcional"
+                    value={correoDestino}
+                    onChange={(event) => setCorreoDestino(event.currentTarget.value)}
+                />
             </label>
 
             {esOtrosCentros && (
@@ -460,6 +489,8 @@ export function OrdenSalidaForm({
                         id="advertenciaCaducidadAceptada"
                         name="advertenciaCaducidadAceptada"
                         value="true"
+                        checked={advertenciaCaducidadAceptada}
+                        onChange={(event) => setAdvertenciaCaducidadAceptada(event.currentTarget.checked)}
                         className="mt-0.5 rounded border-amber-300 text-amber-600 focus:ring-amber-500"
                     />
                     <label htmlFor="advertenciaCaducidadAceptada" className="cursor-pointer select-none">

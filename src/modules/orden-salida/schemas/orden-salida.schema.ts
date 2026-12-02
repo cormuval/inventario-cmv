@@ -4,8 +4,8 @@ import { z } from "zod";
 import { TIPOS_SALIDA } from "@/modules/orden-salida/constants/destinos";
 
 // utils
-import { validarFechaSalida, esLoteCaducado, esLoteCaducidadProximaSieteDias } from "@/modules/stock/utils/movimientos";
-import { validarFechaCalendarioSalida } from "@/shared/utils/fechas";
+import { esLoteCaducado, esLoteCaducidadProximaSieteDias } from "@/modules/stock/utils/movimientos";
+import { obtenerFechaCalendarioChile, validarFechaCalendarioSalida } from "@/shared/utils/fechas";
 
 const fechaSalidaSchema = z.union([z.string().trim(), z.date()])
     .refine(
@@ -15,24 +15,22 @@ const fechaSalidaSchema = z.union([z.string().trim(), z.date()])
     .transform((fecha) => convertirEntradaFechaSalida(fecha));
 
 function validarEntradaFechaSalida(fecha: string | Date): boolean {
-    if (fecha instanceof Date) {
-        return validarFechaSalida(fecha);
-    }
-    if (/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
-        return validarFechaCalendarioSalida(fecha);
-    }
-
-    const fechaConvertida = new Date(fecha);
-    return !Number.isNaN(fechaConvertida.getTime()) && validarFechaSalida(fechaConvertida);
+    const fechaCalendario = normalizarFechaCalendarioSalida(fecha);
+    return fechaCalendario !== null && validarFechaCalendarioSalida(fechaCalendario);
 }
 
 function convertirEntradaFechaSalida(fecha: string | Date): Date {
-    if (fecha instanceof Date) {
+    const fechaCalendario = normalizarFechaCalendarioSalida(fecha);
+    return new Date(`${fechaCalendario}T00:00:00.000Z`);
+}
+
+function normalizarFechaCalendarioSalida(fecha: string | Date): string | null {
+    if (typeof fecha === "string" && /^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
         return fecha;
     }
-    return /^\d{4}-\d{2}-\d{2}$/.test(fecha)
-        ? new Date(`${fecha}T00:00:00.000Z`)
-        : new Date(fecha);
+
+    const instante = fecha instanceof Date ? fecha : new Date(fecha);
+    return Number.isNaN(instante.getTime()) ? null : obtenerFechaCalendarioChile(instante);
 }
 
 export const ordenSalidaDetalleSchema = z.object({

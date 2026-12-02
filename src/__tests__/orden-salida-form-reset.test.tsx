@@ -11,7 +11,6 @@ import { listarLotesDisponibles } from "@/modules/orden-salida/actions/lotes-dis
 import type { ActionState } from "@/shared/types/action-state";
 
 // utils
-import { toDateInputValue } from "@/shared/utils/format";
 
 const estadoAccion = vi.hoisted(() => ({
     actual: { ok: false, message: "" } as ActionState
@@ -81,6 +80,8 @@ describe("OrdenSalidaForm — reinicio después de registrar", () => {
     });
 
     it("restablece la fecha actual después de registros consecutivos", async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-03T01:30:00.000Z"));
         const { rerender } = render(
             <OrdenSalidaForm centros={[centro]} bodegas={[bodega]} stocks={[]} centroId="c1" bodegaId="b1" />
         );
@@ -93,7 +94,7 @@ describe("OrdenSalidaForm — reinicio después de registrar", () => {
             rerender(<OrdenSalidaForm centros={[centro]} bodegas={[bodega]} stocks={[]} centroId="c1" bodegaId="b1" />);
         });
 
-        await waitFor(() => expect(screen.getByLabelText(/^Fecha$/i)).toHaveValue(toDateInputValue()));
+        expect(screen.getByLabelText(/^Fecha$/i)).toHaveValue("2026-12-02");
 
         fireEvent.change(screen.getByLabelText(/^Fecha$/i), { target: { value: "2026-11-29" } });
         await act(async () => {
@@ -101,7 +102,7 @@ describe("OrdenSalidaForm — reinicio después de registrar", () => {
             rerender(<OrdenSalidaForm centros={[centro]} bodegas={[bodega]} stocks={[]} centroId="c1" bodegaId="b1" />);
         });
 
-        await waitFor(() => expect(screen.getByLabelText(/^Fecha$/i)).toHaveValue(toDateInputValue()));
+        expect(screen.getByLabelText(/^Fecha$/i)).toHaveValue("2026-12-02");
     });
 
     it("limpia los datos operativos y conserva la descarga PDF después del éxito", async () => {
@@ -239,5 +240,63 @@ describe("OrdenSalidaForm — reinicio después de registrar", () => {
 
         await waitFor(() => expect(screen.getByLabelText(/^Bodega$/i)).toHaveValue(""));
         expect(listarLotesDisponibles).not.toHaveBeenCalledWith("b-obsoleta");
+    });
+
+    it("permanece sin bodega cuando el centro no tiene bodegas disponibles", async () => {
+        const { rerender } = render(
+            <OrdenSalidaForm centros={[centro]} bodegas={[]} stocks={[]} centroId="c1" bodegaId={null} />
+        );
+
+        await act(async () => {
+            estadoAccion.actual = { ok: true, message: "Orden registrada.", id: "sal-sin-bodega" };
+            rerender(<OrdenSalidaForm centros={[centro]} bodegas={[]} stocks={[]} centroId="c1" bodegaId={null} />);
+        });
+
+        await waitFor(() => expect(screen.getByLabelText(/^Bodega$/i)).toHaveValue(""));
+        expect(screen.getByRole("option", { name: /sin bodegas disponibles/i })).toBeInTheDocument();
+        expect(listarLotesDisponibles).not.toHaveBeenCalled();
+    });
+
+    it("limpia un envío intercentros exitoso y conserva código y PDF", async () => {
+        const centroDestino = { id: "c2", nombre: "CESFAM Puerto", estado: true };
+        const bodegaDestino = {
+            id: "b3",
+            nombre: "Farmacia Puerto",
+            centroId: "c2",
+            tipo: "CLINICA" as const,
+            estado: true
+        };
+        const propiedades = {
+            centros: [centro],
+            todosCentros: [centro, centroDestino],
+            bodegas: [bodega],
+            bodegasDestino: [bodegaDestino],
+            stocks: [stock],
+            centroId: "c1",
+            bodegaId: "b1"
+        };
+        const { rerender } = render(<OrdenSalidaForm {...propiedades} />);
+
+        fireEvent.change(screen.getByLabelText(/tipo salida/i), { target: { value: "A Otros Centros" } });
+        fireEvent.change(screen.getByLabelText(/bodega destino \(centro receptor\)/i), { target: { value: "b3" } });
+        fireEvent.click(screen.getByRole("checkbox", { name: /advertencia sanitaria/i }));
+
+        await act(async () => {
+            estadoAccion.actual = {
+                ok: true,
+                message: "Orden registrada.",
+                id: "sal-intercentros",
+                codigoRecepcion: "ABC1234"
+            };
+            rerender(<OrdenSalidaForm {...propiedades} />);
+        });
+
+        await waitFor(() => expect(screen.getByLabelText(/tipo salida/i)).toHaveValue("Consumo Interno"));
+        expect(screen.getByText("ABC1234")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /Descargar PDF/i })).toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText(/tipo salida/i), { target: { value: "A Otros Centros" } });
+        expect(screen.getByLabelText(/bodega destino \(centro receptor\)/i)).toHaveValue("");
+        expect(screen.getByRole("checkbox", { name: /advertencia sanitaria/i })).not.toBeChecked();
     });
 });
