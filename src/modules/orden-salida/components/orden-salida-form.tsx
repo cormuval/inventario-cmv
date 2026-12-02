@@ -24,8 +24,8 @@ import { TIPOS_SALIDA, clasificarUnidadesSalida } from "@/modules/orden-salida/c
 import { initialActionState } from "@/shared/types/action-state";
 
 // utils
-import { toDateInputValue } from "@/shared/utils/format";
 import { esProductoCompatibleConBodega } from "@/shared/utils/compatibilidad-bodega-producto";
+import { obtenerRangoHoyChile } from "@/shared/utils/fechas";
 
 // types
 import type { StockDisponible } from "@/modules/orden-salida/types/stock-disponible";
@@ -54,7 +54,9 @@ export function OrdenSalidaForm({
     puedeFiltrarCentro?: boolean;
 }): React.ReactElement {
     const [state, formAction] = useActionState(crearOrdenSalida, initialActionState);
-    const [fecha, setFecha] = useState(toDateInputValue());
+    const fechaMaxima = obtenerRangoHoyChile().fechaInicioLocal.slice(0, 10);
+    const fechaMinima = restarDiasFechaCalendario(fechaMaxima, 7);
+    const [fecha, setFecha] = useState(fechaMaxima);
     const [centroSeleccionado, setCentroSeleccionado] = useState(centroId ?? centros[0]?.id ?? "");
     const bodegasFiltradas = bodegas.filter((bodega) => bodega.centroId === centroSeleccionado);
     const [bodegaId, setBodegaId] = useState(bodegaIdProp ?? bodegasFiltradas[0]?.id ?? "");
@@ -72,10 +74,10 @@ export function OrdenSalidaForm({
 
     useEffect(() => {
         if (state.ok) {
-            setFecha(toDateInputValue());
+            setFecha(fechaMaxima);
             setRecargas((actual) => actual + 1);
         }
-    }, [state]);
+    }, [state, fechaMaxima]);
 
     useEffect(() => {
         if (!bodegaId) {
@@ -255,6 +257,8 @@ export function OrdenSalidaForm({
                 <Input
                     type="date"
                     name="fecha"
+                    min={fechaMinima}
+                    max={fechaMaxima}
                     value={fecha}
                     onChange={(event) => setFecha(event.currentTarget.value)}
                     required
@@ -489,4 +493,10 @@ export function OrdenSalidaForm({
             </div>
         </form>
     );
+}
+
+function restarDiasFechaCalendario(fecha: string, dias: number): string {
+    const [anio, mes, dia] = fecha.split("-").map(Number);
+    const resultado = new Date(Date.UTC(anio, mes - 1, dia - dias));
+    return resultado.toISOString().slice(0, 10);
 }

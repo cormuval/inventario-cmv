@@ -36,6 +36,32 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 describe("OrdenSalidaForm — reinicio después de registrar", () => {
     afterEach(() => {
         estadoAccion.actual = { ok: false, message: "" };
+        vi.useRealTimers();
+    });
+
+    it("limita la fecha desde siete días atrás hasta hoy", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-02T15:00:00.000Z"));
+        const centro = { id: "c1", nombre: "CESFAM Barón", estado: true };
+        const bodega = { id: "b1", nombre: "Farmacia", centroId: "c1", tipo: "CLINICA" as const, estado: true };
+
+        render(<OrdenSalidaForm centros={[centro]} bodegas={[bodega]} stocks={[]} centroId="c1" bodegaId="b1" />);
+
+        expect(screen.getByLabelText(/^Fecha$/i)).toHaveAttribute("min", "2026-11-25");
+        expect(screen.getByLabelText(/^Fecha$/i)).toHaveAttribute("max", "2026-12-02");
+    });
+
+    it("usa el día vigente en Chile aunque UTC ya esté en el día siguiente", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-03T01:30:00.000Z"));
+        const centro = { id: "c1", nombre: "CESFAM Barón", estado: true };
+        const bodega = { id: "b1", nombre: "Farmacia", centroId: "c1", tipo: "CLINICA" as const, estado: true };
+
+        render(<OrdenSalidaForm centros={[centro]} bodegas={[bodega]} stocks={[]} centroId="c1" bodegaId="b1" />);
+
+        expect(screen.getByLabelText(/^Fecha$/i)).toHaveValue("2026-12-02");
+        expect(screen.getByLabelText(/^Fecha$/i)).toHaveAttribute("min", "2026-11-25");
+        expect(screen.getByLabelText(/^Fecha$/i)).toHaveAttribute("max", "2026-12-02");
     });
 
     it("restablece la fecha actual después de registros consecutivos", async () => {
