@@ -5,6 +5,35 @@ import { TIPOS_SALIDA } from "@/modules/orden-salida/constants/destinos";
 
 // utils
 import { validarFechaSalida, esLoteCaducado, esLoteCaducidadProximaSieteDias } from "@/modules/stock/utils/movimientos";
+import { validarFechaCalendarioSalida } from "@/shared/utils/fechas";
+
+const fechaSalidaSchema = z.union([z.string().trim(), z.date()])
+    .refine(
+        (fecha) => validarEntradaFechaSalida(fecha),
+        { message: "La fecha debe estar entre hoy y los ultimos 7 dias." }
+    )
+    .transform((fecha) => convertirEntradaFechaSalida(fecha));
+
+function validarEntradaFechaSalida(fecha: string | Date): boolean {
+    if (fecha instanceof Date) {
+        return validarFechaSalida(fecha);
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+        return validarFechaCalendarioSalida(fecha);
+    }
+
+    const fechaConvertida = new Date(fecha);
+    return !Number.isNaN(fechaConvertida.getTime()) && validarFechaSalida(fechaConvertida);
+}
+
+function convertirEntradaFechaSalida(fecha: string | Date): Date {
+    if (fecha instanceof Date) {
+        return fecha;
+    }
+    return /^\d{4}-\d{2}-\d{2}$/.test(fecha)
+        ? new Date(`${fecha}T00:00:00.000Z`)
+        : new Date(fecha);
+}
 
 export const ordenSalidaDetalleSchema = z.object({
     productoId: z.coerce.number().int().positive(),
@@ -14,9 +43,7 @@ export const ordenSalidaDetalleSchema = z.object({
 });
 
 export const crearOrdenSalidaSchema = z.object({
-    fecha: z.coerce.date().refine((fecha) => validarFechaSalida(fecha), {
-        message: "La fecha debe estar entre hoy y los ultimos 7 dias."
-    }),
+    fecha: fechaSalidaSchema,
     bodegaId: z.string().min(1),
     bodegaDestinoId: z.string().optional(),
     centroId: z.string().min(1),

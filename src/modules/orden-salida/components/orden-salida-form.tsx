@@ -25,7 +25,7 @@ import { initialActionState } from "@/shared/types/action-state";
 
 // utils
 import { esProductoCompatibleConBodega } from "@/shared/utils/compatibilidad-bodega-producto";
-import { obtenerRangoHoyChile } from "@/shared/utils/fechas";
+import { obtenerFechaCalendarioChile, restarDiasFechaCalendario } from "@/shared/utils/fechas";
 
 // types
 import type { StockDisponible } from "@/modules/orden-salida/types/stock-disponible";
@@ -55,11 +55,14 @@ export function OrdenSalidaForm({
 }): React.ReactElement {
     const [state, formAction] = useActionState(crearOrdenSalida, initialActionState);
     const formRef = useRef<HTMLFormElement>(null);
-    const fechaMaxima = obtenerRangoHoyChile().fechaInicioLocal.slice(0, 10);
+    const ultimoExitoProcesadoRef = useRef<string | null>(null);
+    const fechaMaxima = obtenerFechaCalendarioChile();
     const fechaMinima = restarDiasFechaCalendario(fechaMaxima, 7);
     const centroInicial = centroId ?? centros[0]?.id ?? "";
     const bodegasIniciales = bodegas.filter((bodega) => bodega.centroId === centroInicial);
-    const bodegaInicial = bodegaIdProp ?? bodegasIniciales[0]?.id ?? "";
+    const bodegaInicial = bodegaIdProp
+        ? (bodegasIniciales.some((bodega) => bodega.id === bodegaIdProp) ? bodegaIdProp : "")
+        : (bodegasIniciales[0]?.id ?? "");
     const [fecha, setFecha] = useState(fechaMaxima);
     const [centroSeleccionado, setCentroSeleccionado] = useState(centroInicial);
     const bodegasFiltradas = bodegas.filter((bodega) => bodega.centroId === centroSeleccionado);
@@ -164,10 +167,12 @@ export function OrdenSalidaForm({
         && Boolean(bodegaDestinoOtroCentro);
 
     useEffect(() => {
-        if (!state.ok) {
+        const identificadorExito = state.id ?? state.ordenId;
+        if (!state.ok || !identificadorExito || ultimoExitoProcesadoRef.current === identificadorExito) {
             return;
         }
 
+        ultimoExitoProcesadoRef.current = identificadorExito;
         formRef.current?.reset();
         setFecha(fechaMaxima);
         setCentroSeleccionado(centroInicial);
@@ -311,6 +316,7 @@ export function OrdenSalidaForm({
                     value={bodegaId}
                     onChange={(event) => cambiarBodegaOrigen(event.currentTarget.value)}
                 >
+                    {!bodegaId && bodegasFiltradas.length > 0 && <option value="">Seleccione una bodega</option>}
                     {bodegasFiltradas.length === 0 && <option value="">Sin bodegas disponibles</option>}
                     {bodegasFiltradas.map((bodega) => (
                         <option key={bodega.id} value={bodega.id}>
@@ -508,10 +514,4 @@ export function OrdenSalidaForm({
             </div>
         </form>
     );
-}
-
-function restarDiasFechaCalendario(fecha: string, dias: number): string {
-    const [anio, mes, dia] = fecha.split("-").map(Number);
-    const resultado = new Date(Date.UTC(anio, mes - 1, dia - dias));
-    return resultado.toISOString().slice(0, 10);
 }

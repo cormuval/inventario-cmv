@@ -4,6 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // components
 import { OrdenSalidaForm } from "@/modules/orden-salida/components/orden-salida-form";
 
+// actions
+import { listarLotesDisponibles } from "@/modules/orden-salida/actions/lotes-disponibles.action";
+
 // types
 import type { ActionState } from "@/shared/types/action-state";
 
@@ -52,6 +55,7 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 describe("OrdenSalidaForm — reinicio después de registrar", () => {
     afterEach(() => {
         estadoAccion.actual = { ok: false, message: "" };
+        vi.clearAllMocks();
         vi.useRealTimers();
     });
 
@@ -177,5 +181,63 @@ describe("OrdenSalidaForm — reinicio después de registrar", () => {
 
         await waitFor(() => expect(screen.getByLabelText(/^Bodega$/i)).toHaveValue("b1"));
         expect(screen.getByRole("button", { name: /Descargar PDF/i })).toBeInTheDocument();
+    });
+
+    it("procesa cada id exitoso una sola vez y permite preparar otra salida en otro centro", async () => {
+        const centroSecundario = { id: "c2", nombre: "CESFAM Puerto", estado: true };
+        const bodegaOtroCentro = {
+            id: "b3",
+            nombre: "Farmacia Puerto",
+            centroId: "c2",
+            tipo: "CLINICA" as const,
+            estado: true
+        };
+        const { rerender } = render(
+            <OrdenSalidaForm
+                centros={[centro, centroSecundario]}
+                bodegas={[bodega, bodegaOtroCentro]}
+                stocks={[]}
+                centroId="c1"
+                bodegaId="b1"
+                puedeFiltrarCentro
+            />
+        );
+
+        await act(async () => {
+            estadoAccion.actual = { ok: true, message: "Orden registrada.", id: "sal-centro-1" };
+            rerender(
+                <OrdenSalidaForm
+                    centros={[centro, centroSecundario]}
+                    bodegas={[bodega, bodegaOtroCentro]}
+                    stocks={[]}
+                    centroId="c1"
+                    bodegaId="b1"
+                    puedeFiltrarCentro
+                />
+            );
+        });
+
+        fireEvent.change(screen.getByLabelText(/^Centro$/i), { target: { value: "c2" } });
+
+        await waitFor(() => {
+            expect(screen.getByLabelText(/^Centro$/i)).toHaveValue("c2");
+            expect(screen.getByLabelText(/^Bodega$/i)).toHaveValue("b3");
+        });
+    });
+
+    it("descarta una bodega asignada obsoleta y no intenta recargarla tras el éxito", async () => {
+        const { rerender } = render(
+            <OrdenSalidaForm centros={[centro]} bodegas={[bodega]} stocks={[]} centroId="c1" bodegaId="b-obsoleta" />
+        );
+
+        await act(async () => {
+            estadoAccion.actual = { ok: true, message: "Orden registrada.", id: "sal-obsoleta" };
+            rerender(
+                <OrdenSalidaForm centros={[centro]} bodegas={[bodega]} stocks={[]} centroId="c1" bodegaId="b-obsoleta" />
+            );
+        });
+
+        await waitFor(() => expect(screen.getByLabelText(/^Bodega$/i)).toHaveValue(""));
+        expect(listarLotesDisponibles).not.toHaveBeenCalledWith("b-obsoleta");
     });
 });

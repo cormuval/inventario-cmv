@@ -8,6 +8,35 @@ export interface RangoFechaDia {
     fechaFinLocal: string;    // "YYYY-MM-DDTHH:mm"
 }
 
+export function obtenerFechaCalendarioChile(
+    referencia: Date = new Date(),
+    zonaHoraria: string = ZONA_HORARIA
+): string {
+    return obtenerRangoHoyChile(referencia, zonaHoraria).fechaInicioLocal.slice(0, 10);
+}
+
+export function restarDiasFechaCalendario(fecha: string, dias: number): string {
+    const [anio, mes, dia] = fecha.split("-").map(Number);
+    const resultado = new Date(Date.UTC(anio, mes - 1, dia - dias));
+    return resultado.toISOString().slice(0, 10);
+}
+
+export function validarFechaCalendarioSalida(fecha: string, referencia: Date = new Date()): boolean {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+        return false;
+    }
+
+    const [anio, mes, dia] = fecha.split("-").map(Number);
+    const fechaNormalizada = new Date(Date.UTC(anio, mes - 1, dia)).toISOString().slice(0, 10);
+    if (fechaNormalizada !== fecha) {
+        return false;
+    }
+
+    const fechaMaxima = obtenerFechaCalendarioChile(referencia);
+    const fechaMinima = restarDiasFechaCalendario(fechaMaxima, 7);
+    return fecha >= fechaMinima && fecha <= fechaMaxima;
+}
+
 /**
  * Devuelve el rango [desde, hasta] del día actual en la zona horaria especificada (por defecto "America/Santiago").
  * Respeta el horario de verano y de invierno en Chile usando Intl.DateTimeFormat con timeZone.
