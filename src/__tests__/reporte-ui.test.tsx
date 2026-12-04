@@ -34,6 +34,8 @@ describe("ArbolCentros", () => {
             "href",
             "/reporte?mesDesde=2026-01&mesHasta=2026-12&centroId=c2"
         );
+        expect(screen.getByRole("link", { name: /Cesfam Placeres/ })).toHaveClass("text-foreground", "hover:bg-accent");
+        expect(screen.getByRole("link", { name: /Cesfam Placeres/ })).not.toHaveClass("text-slate-700");
     });
 });
 

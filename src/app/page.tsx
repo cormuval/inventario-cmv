@@ -113,7 +113,7 @@ export default async function HomePage({ searchParams }: HomePageProps): Promise
                             </thead>
                             <tbody>
                                 {alertasFiltradas.map((stock) => (
-                                    <tr key={stock.id} className={esAlertaCaducidadResumen(stock) ? "bg-red-50" : undefined}>
+                                    <tr key={stock.id} className={esAlertaCaducidadResumen(stock) ? "bg-destructive/10" : undefined}>
                                         <Td>{stock.productoDescripcion}</Td>
                                         <Td>{stock.centroNombre} - {stock.bodegaNombre}</Td>
                                         <Td>{formatNumber(stock.lotes)}</Td>

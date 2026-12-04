@@ -19,7 +19,8 @@ describe("Estandarización de Mantenedores en Interfaz", () => {
         rol: "Administrador Central",
         rolId: "R01",
         centro: "Dirección de Salud",
-        bodegas: ["Bodega Farmacia Central"]
+        bodegas: ["Bodega Farmacia Central"],
+        imagen: null
     };
 
     it("renderiza 'Mantenedores' en la barra lateral con enlace a /mantenedores", () => {

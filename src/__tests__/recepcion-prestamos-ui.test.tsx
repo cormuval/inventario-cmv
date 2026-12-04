@@ -76,6 +76,8 @@ describe("RecepcionPrestamoView UI", () => {
         expect(screen.getByText("Amoxicilina 500mg")).toBeInTheDocument();
         expect(screen.getByText("LOT-AMX-2026")).toBeInTheDocument();
         expect(screen.getByText("50")).toBeInTheDocument();
+        expect(screen.getByLabelText(/bodega de destino/i)).toHaveClass("bg-background");
+        expect(screen.getByPlaceholderText("Ej: Cajas intactas, conforme.")).toHaveClass("bg-background");
         expect(screen.getByRole("button", { name: /confirmar recepción e ingresar a bodega/i })).toBeInTheDocument();
     });
 

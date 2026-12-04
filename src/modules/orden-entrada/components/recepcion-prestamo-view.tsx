@@ -193,7 +193,7 @@ export function RecepcionPrestamoView({
 
             {prestamo && (
                 <Card className="border-teal-200 shadow-sm">
-                    <CardHeader className="bg-slate-50/70 border-b border-slate-100">
+                    <CardHeader className="border-b border-border bg-muted/50">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                             <div>
                                 <span className="text-xs font-semibold uppercase tracking-wider text-teal-800">
@@ -217,25 +217,25 @@ export function RecepcionPrestamoView({
                         <div className="flex items-center gap-3 pt-3 text-sm">
                             <div className="flex flex-col">
                                 <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Origen</span>
-                                <span className="font-semibold text-slate-800">{prestamo.centroOrigenNombre}</span>
+                                <span className="font-semibold text-foreground">{prestamo.centroOrigenNombre}</span>
                                 <span className="text-xs text-muted-foreground">{prestamo.bodegaOrigenNombre}</span>
                             </div>
-                            <ArrowRight className="h-4 w-4 text-slate-400 shrink-0" />
+                            <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" />
                             <div className="flex flex-col">
                                 <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Destino</span>
-                                <span className="font-semibold text-slate-800">Centro Receptor</span>
+                                <span className="font-semibold text-foreground">Centro Receptor</span>
                             </div>
                         </div>
                     </CardHeader>
 
                     <CardContent className="pt-6 space-y-6">
                         <div>
-                            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-600 mb-2">
+                            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                                 Insumos en el Envío ({prestamo.detalles.length})
                             </h4>
-                            <div className="rounded-md border border-slate-200 overflow-x-auto">
+                            <div className="overflow-x-auto rounded-md border border-border">
                                 <table className="w-full text-left text-xs">
-                                    <thead className="bg-slate-50 text-slate-700 border-b border-slate-200">
+                                    <thead className="border-b border-border bg-muted/50 text-muted-foreground">
                                         <tr>
                                             <th className="px-3 py-2 font-medium">Insumo</th>
                                             <th className="px-3 py-2 font-medium">Línea</th>
@@ -246,14 +246,14 @@ export function RecepcionPrestamoView({
                                     </thead>
                                     <tbody className="divide-y divide-slate-100">
                                         {prestamo.detalles.map((d) => (
-                                            <tr key={d.id} className="hover:bg-slate-50/80">
-                                                <td className="px-3 py-2.5 font-medium text-slate-900">{d.productoDescripcion}</td>
-                                                <td className="px-3 py-2.5 text-slate-600">{d.linea}</td>
-                                                <td className="px-3 py-2.5 font-mono text-slate-800">{d.lote}</td>
-                                                <td className="px-3 py-2.5 text-slate-600">
+                                            <tr key={d.id} className="hover:bg-muted/50">
+                                                <td className="px-3 py-2.5 font-medium text-foreground">{d.productoDescripcion}</td>
+                                                <td className="px-3 py-2.5 text-muted-foreground">{d.linea}</td>
+                                                <td className="px-3 py-2.5 font-mono text-foreground">{d.lote}</td>
+                                                <td className="px-3 py-2.5 text-muted-foreground">
                                                     {new Date(d.fechaCaducidad).toLocaleDateString("es-CL")}
                                                 </td>
-                                                <td className="px-3 py-2.5 font-semibold text-right text-slate-900">{d.cantidad}</td>
+                                                <td className="px-3 py-2.5 text-right font-semibold text-foreground">{d.cantidad}</td>
                                             </tr>
                                         ))}
                                     </tbody>
@@ -261,14 +261,14 @@ export function RecepcionPrestamoView({
                             </div>
                         </div>
 
-                        <form onSubmit={handleConfirmarRecepcion} className="space-y-4 rounded-lg border border-teal-100 bg-teal-50/40 p-4">
-                            <div className="flex items-center gap-2 text-teal-900 font-semibold text-sm">
+                        <form onSubmit={handleConfirmarRecepcion} className="space-y-4 rounded-lg border border-border bg-accent/40 p-4">
+                            <div className="flex items-center gap-2 text-sm font-semibold text-accent-foreground">
                                 <ShieldCheck className="h-4 w-4 text-teal-700" />
                                 <span>Confirmación e Ingreso al Inventario Local</span>
                             </div>
 
                             <div className="grid gap-4 sm:grid-cols-2">
-                                <label className="space-y-1 text-xs font-medium text-slate-700">
+                                <label className="space-y-1 text-xs font-medium text-foreground">
                                     <span>Bodega de Destino *</span>
                                     {bodegasFiltradas.length === 0 ? (
                                         <p className="text-xs text-rose-600 font-medium">
@@ -281,7 +281,7 @@ export function RecepcionPrestamoView({
                                             value={bodegaDestinoId}
                                             onChange={(e) => setBodegaDestinoId(e.currentTarget.value)}
                                             required
-                                            className="bg-white"
+                                            className="bg-background"
                                         >
                                             <option value="">Seleccione una bodega</option>
                                             {bodegasFiltradas.map((b) => (
@@ -293,14 +293,14 @@ export function RecepcionPrestamoView({
                                     )}
                                 </label>
 
-                                <label className="space-y-1 text-xs font-medium text-slate-700">
+                                <label className="space-y-1 text-xs font-medium text-foreground">
                                     <span>Observaciones de Recepción (Opcional)</span>
                                     <Input
                                         placeholder="Ej: Cajas intactas, conforme."
                                         value={observacion}
                                         onChange={(e) => setObservacion(e.target.value)}
                                         maxLength={255}
-                                        className="bg-white"
+                                        className="bg-background"
                                     />
                                 </label>
                             </div>
