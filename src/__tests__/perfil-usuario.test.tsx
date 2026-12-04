@@ -2,6 +2,9 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
+// actions
+import { cerrarSesion } from "@/modules/auth/actions/auth.action";
+
 // components
 import { UserProfileMenu } from "@/shared/components/layout/user-profile-menu";
 
@@ -64,5 +67,17 @@ describe("UserProfileMenu", () => {
         await user.click(screen.getByRole("button", { name: "Abrir perfil de Daniela Soto" }));
 
         expect(screen.getByText("Sin bodegas asociadas")).toBeInTheDocument();
+    });
+
+    it("ejecuta el cierre de sesión al seleccionar la opción del menú", async () => {
+        const user = userEvent.setup();
+        render(<UserProfileMenu profile={profile} />);
+
+        await user.click(screen.getByRole("button", { name: "Abrir perfil de Daniela Soto" }));
+        const opcionCerrarSesion = screen.getByRole("menuitem", { name: "Cerrar sesión" });
+        expect(opcionCerrarSesion.closest("form")).toBeNull();
+        await user.click(opcionCerrarSesion);
+
+        expect(cerrarSesion).toHaveBeenCalledOnce();
     });
 });

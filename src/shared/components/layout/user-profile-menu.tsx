@@ -2,6 +2,7 @@
 
 import { Building2, ChevronDown, LogOut, ShieldCheck, Warehouse } from "lucide-react";
 import type * as React from "react";
+import { useTransition } from "react";
 
 // actions
 import { cerrarSesion } from "@/modules/auth/actions/auth.action";
@@ -23,6 +24,8 @@ import {
 import { obtenerIniciales } from "@/shared/utils/iniciales";
 
 export function UserProfileMenu({ profile }: { profile: LayoutUserProfile }): React.ReactElement {
+    const [cerrandoSesion, iniciarCierreSesion] = useTransition();
+
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -84,14 +87,19 @@ export function UserProfileMenu({ profile }: { profile: LayoutUserProfile }): Re
 
                 <DropdownMenuSeparator />
 
-                <form action={cerrarSesion} className="p-1">
-                    <DropdownMenuItem asChild>
-                        <Button type="submit" variant="ghost" className="w-full justify-start text-destructive hover:text-destructive">
-                            <LogOut className="h-4 w-4" aria-hidden="true" />
-                            Cerrar sesión
-                        </Button>
-                    </DropdownMenuItem>
-                </form>
+                <DropdownMenuItem
+                    disabled={cerrandoSesion}
+                    className="m-1 gap-2 text-destructive focus:text-destructive"
+                    onSelect={(event) => {
+                        event.preventDefault();
+                        iniciarCierreSesion(async () => {
+                            await cerrarSesion();
+                        });
+                    }}
+                >
+                    <LogOut className="h-4 w-4" aria-hidden="true" />
+                    {cerrandoSesion ? "Saliendo..." : "Cerrar sesión"}
+                </DropdownMenuItem>
             </DropdownMenuContent>
         </DropdownMenu>
     );
