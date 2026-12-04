@@ -38,7 +38,7 @@ export default async function RecepcionPrestamosPage({
                 <div>
                     <Link
                         href="/entradas/nueva"
-                        className="inline-flex items-center gap-1.5 text-xs text-teal-700 hover:text-teal-900 font-medium mb-2 transition"
+                        className="mb-2 inline-flex items-center gap-1.5 text-xs font-medium text-primary transition hover:text-primary/80"
                     >
                         <ArrowLeft className="h-3.5 w-3.5" />
                         <span>Volver a Nueva entrada</span>
@@ -46,7 +46,7 @@ export default async function RecepcionPrestamosPage({
                     <p className="text-sm text-muted-foreground">
                         Ingreso al stock de transferencias físicas en tránsito mediante código de validación
                     </p>
-                    <h2 className="text-2xl font-semibold text-slate-900">
+                    <h2 className="text-2xl font-semibold text-foreground">
                         Recepción de Préstamos y Traspasos Intercentros
                     </h2>
                 </div>

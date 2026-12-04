@@ -47,6 +47,7 @@ describe("BotonNotificacionesPrestamos", () => {
         // Botón campana existe
         const boton = screen.getByRole("button", { name: /notificaciones de préstamos/i });
         expect(boton).toBeInTheDocument();
+        expect(boton).toHaveClass("bg-background", "text-foreground");
 
         // El punto rojo indicador está presente
         const puntoRojo = screen.getByTestId("punto-rojo-notificacion");

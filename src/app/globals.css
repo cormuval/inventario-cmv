@@ -26,6 +26,28 @@
         --radius: 0.5rem;
     }
 
+    .dark {
+        --background: 222 24% 9%;
+        --foreground: 210 20% 96%;
+        --card: 222 22% 12%;
+        --card-foreground: 210 20% 96%;
+        --popover: 222 22% 12%;
+        --popover-foreground: 210 20% 96%;
+        --primary: 174 72% 40%;
+        --primary-foreground: 222 24% 9%;
+        --secondary: 217 18% 18%;
+        --secondary-foreground: 210 20% 96%;
+        --muted: 217 18% 17%;
+        --muted-foreground: 215 16% 68%;
+        --accent: 176 28% 18%;
+        --accent-foreground: 170 45% 88%;
+        --destructive: 0 62% 42%;
+        --destructive-foreground: 0 0% 100%;
+        --border: 217 16% 23%;
+        --input: 217 16% 23%;
+        --ring: 174 72% 40%;
+    }
+
     * {
         @apply border-border;
     }
