@@ -51,7 +51,7 @@ export function Paginacion({
                         <Link
                             key={enlace.etiqueta}
                             href={crearHrefConParametros(ruta, { ...parametros, pagina: enlace.destino })}
-                            className="rounded-md border px-3 py-1.5 text-slate-700 hover:bg-teal-50"
+                            className="rounded-md border px-3 py-1.5 text-foreground hover:bg-accent"
                         >
                             {enlace.etiqueta}
                         </Link>

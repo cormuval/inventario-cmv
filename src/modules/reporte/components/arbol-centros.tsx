@@ -18,7 +18,7 @@ interface ArbolCentrosProps {
 function claseNodo(activo: boolean): string {
     return cn(
         "flex items-center gap-1 rounded-md px-2 py-1.5 text-sm",
-        activo ? "bg-teal-600 text-white" : "text-slate-700 hover:bg-teal-50"
+        activo ? "bg-teal-600 text-white" : "text-foreground hover:bg-accent"
     );
 }
 
