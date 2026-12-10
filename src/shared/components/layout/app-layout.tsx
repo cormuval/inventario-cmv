@@ -23,14 +23,14 @@ export async function AppLayout({ children }: { children: ReactNode }): Promise<
     }
 
     const [profile, notificaciones] = await Promise.all([
-        obtenerLayoutUserProfile(user.id),
+        obtenerLayoutUserProfile(user.id, user.imagen ?? null),
         obtenerPrestamosEnTransitoCentroAction()
     ]);
 
     return <AppSidebarShell profile={profile} notificaciones={notificaciones}>{children}</AppSidebarShell>;
 }
 
-async function obtenerLayoutUserProfile(userId: string): Promise<LayoutUserProfile> {
+async function obtenerLayoutUserProfile(userId: string, imagen: string | null): Promise<LayoutUserProfile> {
     const usuario = await prisma.usuario.findUnique({
         where: { id: userId },
         select: {
@@ -71,7 +71,8 @@ async function obtenerLayoutUserProfile(userId: string): Promise<LayoutUserProfi
         rol: usuario.rol.descripcion,
         rolId: usuario.rolId,
         centro: usuario.centro.nombre,
-        bodegas: [...bodegas.values()]
+        bodegas: [...bodegas.values()],
+        imagen
     };
 }
 
