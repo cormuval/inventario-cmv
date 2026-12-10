@@ -74,8 +74,8 @@ export function BotonNotificacionesPrestamos({
                                     {orden.bodegaOrigen} • {orden.totalItems} producto{orden.totalItems !== 1 ? "s" : ""}
                                 </p>
                                 {orden.esDemorado && (
-                                    <div className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-amber-700">
-                                        <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                                    <div className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                        <AlertTriangle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-300" />
                                         <span>Tránsito Demorado (&gt; 1 semana)</span>
                                     </div>
                                 )}

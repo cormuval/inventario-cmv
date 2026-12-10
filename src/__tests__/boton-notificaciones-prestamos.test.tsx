@@ -74,7 +74,7 @@ describe("BotonNotificacionesPrestamos", () => {
         expect(screen.getByText("Envíos en Tránsito (2)")).toBeInTheDocument();
         expect(screen.getByText("CESFAM Barón")).toBeInTheDocument();
         expect(screen.getByText("K94J2Q8")).toBeInTheDocument();
-        expect(screen.getByText(/Tránsito Demorado/i)).toBeInTheDocument();
+        expect(screen.getByText(/Tránsito Demorado/i).parentElement).toHaveClass("dark:text-amber-300");
         expect(screen.getByRole("link", { name: /ir a recepcionar/i })).toHaveAttribute(
             "href",
             "/orden-entrada/recepcion-prestamos"

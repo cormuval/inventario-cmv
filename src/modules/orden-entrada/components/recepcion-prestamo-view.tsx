@@ -196,11 +196,11 @@ export function RecepcionPrestamoView({
                     <CardHeader className="border-b border-border bg-muted/50">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                             <div>
-                                <span className="text-xs font-semibold uppercase tracking-wider text-teal-800">
+                                <span className="text-xs font-semibold uppercase tracking-wider text-primary">
                                     Transferencia en Tránsito
                                 </span>
                                 <CardTitle className="text-xl flex items-center gap-2 mt-0.5">
-                                    <span className="font-mono text-teal-900">{prestamo.codigo}</span>
+                                    <span className="font-mono text-foreground">{prestamo.codigo}</span>
                                     {prestamo.esDemorado && (
                                         <Badge tone="danger" className="flex items-center gap-1 text-[11px]">
                                             <AlertTriangle className="h-3 w-3" />

@@ -12,13 +12,7 @@ import type { LayoutUserProfile } from "@/shared/components/layout/app-sidebar-s
 import { ThemeSelector } from "@/shared/components/theme/theme-selector";
 import { Avatar, AvatarFallback, AvatarImage } from "@/shared/components/ui/avatar";
 import { Button } from "@/shared/components/ui/button";
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuSeparator,
-    DropdownMenuTrigger
-} from "@/shared/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/components/ui/popover";
 
 // utils
 import { obtenerIniciales } from "@/shared/utils/iniciales";
@@ -27,8 +21,8 @@ export function UserProfileMenu({ profile }: { profile: LayoutUserProfile }): Re
     const [cerrandoSesion, iniciarCierreSesion] = useTransition();
 
     return (
-        <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+        <Popover>
+            <PopoverTrigger asChild>
                 <Button
                     type="button"
                     variant="ghost"
@@ -46,15 +40,21 @@ export function UserProfileMenu({ profile }: { profile: LayoutUserProfile }): Re
                     </span>
                     <ChevronDown className="hidden h-4 w-4 text-muted-foreground sm:block" aria-hidden="true" />
                 </Button>
-            </DropdownMenuTrigger>
+            </PopoverTrigger>
 
-            <DropdownMenuContent align="end" className="w-[min(22rem,calc(100vw-2rem))] p-2">
+            <PopoverContent
+                align="end"
+                sideOffset={8}
+                role="dialog"
+                aria-label={`Perfil de ${profile.nombreCompleto}`}
+                className="max-h-[var(--radix-popover-content-available-height)] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain p-2"
+            >
                 <div className="px-2 py-2">
                     <p className="truncate text-sm font-semibold">{profile.nombreCompleto}</p>
                     <p className="truncate text-xs text-muted-foreground">{profile.email}</p>
                 </div>
 
-                <DropdownMenuSeparator />
+                <div role="separator" className="my-1 h-px bg-muted" />
 
                 <dl className="space-y-3 px-2 py-2 text-xs">
                     <ProfileDatum icon={ShieldCheck} label="Rol" value={profile.rol} />
@@ -64,13 +64,19 @@ export function UserProfileMenu({ profile }: { profile: LayoutUserProfile }): Re
                             <Warehouse className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                             Bodegas asignadas
                         </dt>
-                        <dd className="max-h-32 space-y-1 overflow-y-auto text-muted-foreground">
+                        <dd className="text-muted-foreground">
                             {profile.bodegas.length > 0 ? (
-                                profile.bodegas.map((bodega) => (
-                                    <span key={bodega} className="block rounded-sm bg-muted px-2 py-1.5">
-                                        {bodega}
-                                    </span>
-                                ))
+                                <ul
+                                    aria-label="Bodegas asignadas"
+                                    tabIndex={0}
+                                    className="space-y-1 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                    {profile.bodegas.map((bodega) => (
+                                        <li key={bodega} className="rounded-sm bg-muted px-2 py-1.5">
+                                            {bodega}
+                                        </li>
+                                    ))}
+                                </ul>
                             ) : (
                                 <span className="block rounded-sm bg-muted px-2 py-1.5">Sin bodegas asociadas</span>
                             )}
@@ -78,20 +84,21 @@ export function UserProfileMenu({ profile }: { profile: LayoutUserProfile }): Re
                     </div>
                 </dl>
 
-                <DropdownMenuSeparator />
+                <div role="separator" className="my-1 h-px bg-muted" />
 
                 <div className="px-2 py-2">
                     <p className="mb-1.5 text-xs font-medium">Apariencia</p>
-                    <ThemeSelector dentroDeMenu />
+                    <ThemeSelector />
                 </div>
 
-                <DropdownMenuSeparator />
+                <div role="separator" className="my-1 h-px bg-muted" />
 
-                <DropdownMenuItem
+                <Button
+                    type="button"
+                    variant="ghost"
                     disabled={cerrandoSesion}
-                    className="m-1 gap-2 text-destructive focus:text-destructive"
-                    onSelect={(event) => {
-                        event.preventDefault();
+                    className="w-full justify-start gap-2 text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring dark:text-red-300 dark:hover:text-red-300"
+                    onClick={() => {
                         iniciarCierreSesion(async () => {
                             await cerrarSesion();
                         });
@@ -99,9 +106,9 @@ export function UserProfileMenu({ profile }: { profile: LayoutUserProfile }): Re
                 >
                     <LogOut className="h-4 w-4" aria-hidden="true" />
                     {cerrandoSesion ? "Saliendo..." : "Cerrar sesión"}
-                </DropdownMenuItem>
-            </DropdownMenuContent>
-        </DropdownMenu>
+                </Button>
+            </PopoverContent>
+        </Popover>
     );
 }
 
