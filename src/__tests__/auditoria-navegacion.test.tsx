@@ -21,7 +21,8 @@ describe("Acceso en Barra Lateral a Auditoría", () => {
                     rol: "Administrador",
                     rolId: "R01",
                     centro: "CESFAM Centro",
-                    bodegas: ["Bodega 1"]
+                    bodegas: ["Bodega 1"],
+                    imagen: null
                 }}
             >
                 <div>Contenido</div>
@@ -39,7 +40,8 @@ describe("Acceso en Barra Lateral a Auditoría", () => {
                     rol: "Operador Salida",
                     rolId: "R07",
                     centro: "CESFAM Centro",
-                    bodegas: ["Bodega 1"]
+                    bodegas: ["Bodega 1"],
+                    imagen: null
                 }}
             >
                 <div>Contenido</div>

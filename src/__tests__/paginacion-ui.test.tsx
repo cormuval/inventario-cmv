@@ -28,6 +28,8 @@ describe("Paginacion", () => {
             "href",
             "/salidas/registros?desde=2026-10-01&hasta=2026-10-30&pagina=1"
         );
+        expect(screen.getByRole("link", { name: "Siguiente" })).toHaveClass("text-foreground", "hover:bg-accent");
+        expect(screen.getByRole("link", { name: "Siguiente" })).not.toHaveClass("text-slate-700");
     });
 
     it("deshabilita anterior/primera en la primera página", () => {

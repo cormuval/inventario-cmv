@@ -92,7 +92,7 @@ export function BuscadorProducto({ productoActual, parametros }: BuscadorProduct
                                 role="option"
                                 aria-selected={productoActual?.id === opcion.id}
                                 onClick={() => elegir(opcion.id)}
-                                className="w-full px-3 py-2 text-left text-sm hover:bg-teal-50"
+                                className="w-full px-3 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
                             >
                                 {opcion.descripcion} <span className="text-muted-foreground">#{opcion.id} · {opcion.linea}</span>
                             </button>

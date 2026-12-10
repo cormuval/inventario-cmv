@@ -28,6 +28,8 @@ describe("BuscadorProducto", () => {
 
         const opcion = await screen.findByRole("option", { name: /Guantes M/ });
         expect(buscarProductosAction).toHaveBeenCalledWith("guan");
+        expect(opcion).toHaveClass("hover:bg-accent", "hover:text-accent-foreground");
+        expect(opcion).not.toHaveClass("hover:bg-teal-50");
 
         fireEvent.click(opcion);
         expect(push).toHaveBeenCalledWith("/salidas/por-producto?desde=2026-10-01&hasta=2026-10-30&productoId=7");
