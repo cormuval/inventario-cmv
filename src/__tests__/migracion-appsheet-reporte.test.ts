@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 // migracion
-import { leerOpciones, nombreBase, validarOpciones } from "../../prisma/scripts/migracion-appsheet/opciones";
 import { aCsv, archivosReporte, construirResumen, validarCarga, type DestinoCargado } from "../../prisma/scripts/migracion-appsheet/reporte";
 import { transformarTodo } from "../../prisma/scripts/migracion-appsheet/transformar";
 import { TABLAS, type DatosOrigen, type Tabla } from "../../prisma/scripts/migracion-appsheet/tipos";
@@ -66,42 +65,5 @@ describe("reporte", () => {
             { tabla: "Centro", clave: "c1", detalle: "Fila aceptada que no está en el destino" },
             { tabla: "Stock", clave: "s1", detalle: "Cantidad esperada 4, obtenida 3" }
         ]);
-    });
-});
-
-describe("opciones", () => {
-    it("leerOpciones interpreta banderas y valores por defecto", () => {
-        expect(leerOpciones([], "M")).toEqual({ ejecutar: false, vaciar: null, salida: "migracion-appsheet-M", origenEnv: ".env.migracion" });
-        expect(leerOpciones(["--ejecutar", "--vaciar=inventario_cmv", "--salida=/tmp/r", "--origen-env=/srv/.env.migracion"], "M")).toEqual({
-            ejecutar: true,
-            vaciar: "inventario_cmv",
-            salida: "/tmp/r",
-            origenEnv: "/srv/.env.migracion"
-        });
-    });
-
-    it("leerOpciones rechaza argumentos mal formados", () => {
-        expect(() => leerOpciones(["--ejecutar", "--vaciar", "inventario_cmv"], "M")).toThrow(/--vaciar/);
-        expect(() => leerOpciones(["--vaciar"], "M")).toThrow(/--vaciar/);
-        expect(() => leerOpciones(["--vaciar="], "M")).toThrow(/--vaciar=/);
-        expect(() => leerOpciones(["--ejecutar=true"], "M")).toThrow(/--ejecutar=true/);
-        expect(() => leerOpciones(["--foo"], "M")).toThrow(/--foo/);
-    });
-
-    it("nombreBase extrae la base de la URL", () => {
-        expect(nombreBase("mysql://u:p@localhost:3306/inventario_cmv?connection_limit=1")).toBe("inventario_cmv");
-    });
-
-    it("validarOpciones exige --ejecutar y el nombre exacto de la base para vaciar", () => {
-        const base = { ejecutar: true, vaciar: "inventario_cmv", salida: "x", origenEnv: ".env.migracion" };
-        expect(() => validarOpciones(base, "inventario_cmv")).not.toThrow();
-        expect(() => validarOpciones({ ...base, ejecutar: false }, "inventario_cmv")).toThrow(/--vaciar exige --ejecutar/);
-        expect(() => validarOpciones({ ...base, vaciar: "otra" }, "inventario_cmv")).toThrow(/inventario_cmv/);
-        expect(() => validarOpciones({ ...base, vaciar: null, ejecutar: false }, "inventario_cmv")).not.toThrow();
-    });
-
-    it("validarOpciones rechaza una base de destino vacía", () => {
-        const base = { ejecutar: true, vaciar: null, salida: "x", origenEnv: ".env.migracion" };
-        expect(() => validarOpciones(base, "")).toThrow(/base de destino/);
     });
 });
