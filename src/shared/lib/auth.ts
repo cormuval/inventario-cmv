@@ -16,6 +16,7 @@ export interface SessionUser {
     rol: string;
     centroId: string;
     bodegaId: string | null;
+    imagen?: string | null;
 }
 
 /**
@@ -57,7 +58,8 @@ export async function obtenerSessionUser(): Promise<SessionUser | null> {
         email: usuario.email,
         rol: usuario.rolId,
         centroId: usuario.centroId,
-        bodegaId: usuario.bodegaId
+        bodegaId: usuario.bodegaId,
+        imagen: session?.user?.image ?? null
     };
 }
 

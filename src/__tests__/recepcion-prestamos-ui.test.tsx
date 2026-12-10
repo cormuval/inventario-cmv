@@ -73,9 +73,13 @@ describe("RecepcionPrestamoView UI", () => {
 
         expect(actions.buscarPrestamoPorCodigoAction).toHaveBeenCalledWith("K94J2Q8");
         expect(await screen.findByText(/CESFAM Barón/i)).toBeInTheDocument();
+        expect(screen.getByText("K94J2Q8")).toHaveClass("text-foreground");
+        expect(screen.getByText("Transferencia en Tránsito")).toHaveClass("text-primary");
         expect(screen.getByText("Amoxicilina 500mg")).toBeInTheDocument();
         expect(screen.getByText("LOT-AMX-2026")).toBeInTheDocument();
         expect(screen.getByText("50")).toBeInTheDocument();
+        expect(screen.getByLabelText(/bodega de destino/i)).toHaveClass("bg-background");
+        expect(screen.getByPlaceholderText("Ej: Cajas intactas, conforme.")).toHaveClass("bg-background");
         expect(screen.getByRole("button", { name: /confirmar recepción e ingresar a bodega/i })).toBeInTheDocument();
     });
 

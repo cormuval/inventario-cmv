@@ -79,7 +79,10 @@ describe("Resumen de inventario", () => {
     it("muestra Caducado para un producto sin stock cuya fecha ya venció", async () => {
         render(await HomePage({ searchParams: Promise.resolve({}) }));
 
-        expect(screen.getByRole("cell", { name: "Producto vencido" })).toBeInTheDocument();
+        const celdaProducto = screen.getByRole("cell", { name: "Producto vencido" });
+        expect(celdaProducto).toBeInTheDocument();
+        expect(celdaProducto.closest("tr")).toHaveClass("bg-destructive/10");
+        expect(celdaProducto.closest("tr")).not.toHaveClass("bg-red-50");
         expect(screen.getByText("Caducado")).toBeInTheDocument();
         expect(screen.queryByText(/Caducidad <= -/)).not.toBeInTheDocument();
     });

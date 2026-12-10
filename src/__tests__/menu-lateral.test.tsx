@@ -73,7 +73,8 @@ describe("AppSidebarShell", () => {
                     rol: "Encargado Centro",
                     rolId: "R02",
                     centro: "CESFAM Barón",
-                    bodegas: []
+                    bodegas: [],
+                    imagen: null
                 }}
             >
                 <div>Contenido</div>

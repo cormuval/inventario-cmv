@@ -47,6 +47,7 @@ describe("BotonNotificacionesPrestamos", () => {
         // Botón campana existe
         const boton = screen.getByRole("button", { name: /notificaciones de préstamos/i });
         expect(boton).toBeInTheDocument();
+        expect(boton).toHaveClass("bg-background", "text-foreground");
 
         // El punto rojo indicador está presente
         const puntoRojo = screen.getByTestId("punto-rojo-notificacion");
@@ -73,7 +74,7 @@ describe("BotonNotificacionesPrestamos", () => {
         expect(screen.getByText("Envíos en Tránsito (2)")).toBeInTheDocument();
         expect(screen.getByText("CESFAM Barón")).toBeInTheDocument();
         expect(screen.getByText("K94J2Q8")).toBeInTheDocument();
-        expect(screen.getByText(/Tránsito Demorado/i)).toBeInTheDocument();
+        expect(screen.getByText(/Tránsito Demorado/i).parentElement).toHaveClass("dark:text-amber-300");
         expect(screen.getByRole("link", { name: /ir a recepcionar/i })).toHaveAttribute(
             "href",
             "/orden-entrada/recepcion-prestamos"
