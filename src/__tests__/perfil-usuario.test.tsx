@@ -88,7 +88,10 @@ describe("UserProfileMenu", () => {
         expect(screen.getByRole("button", { name: "Claro" })).toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Oscuro" })).toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Sistema" })).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Cerrar sesión" })).toHaveClass("dark:text-red-300");
+        expect(screen.getByRole("button", { name: "Cerrar sesión" })).toHaveClass(
+            "hover:text-red-800",
+            "dark:text-red-300"
+        );
     });
 
     it("muestra el estado vacío cuando no hay bodegas asignadas", async () => {
@@ -161,21 +164,32 @@ describe("UserProfileMenu", () => {
         expect(setTheme).toHaveBeenCalledWith(value);
     });
 
-    it("muestra una señal propia para el tema activo y ninguna antes de conocerlo", async () => {
-        theme = undefined;
+    it("hidrata el perfil con la preferencia inicial definida y marca ese tema como activo", async () => {
+        theme = "light";
         const user = userEvent.setup();
-        const { rerender } = render(<UserProfileMenu profile={profile} />);
+        render(<UserProfileMenu profile={profile} />);
 
         await user.click(screen.getByRole("button", { name: "Abrir perfil de Daniela Soto" }));
-        expect(screen.queryByText("Tema seleccionado")).not.toBeInTheDocument();
 
-        theme = "dark";
-        rerender(<UserProfileMenu profile={profile} />);
-
-        const oscuro = screen.getByRole("button", { name: "Oscuro" });
-        expect(oscuro).toHaveAttribute("aria-pressed", "true");
-        expect(oscuro).toHaveClass("bg-accent", "ring-1", "ring-primary");
+        const claro = screen.getByRole("button", { name: "Claro" });
+        expect(claro).toHaveAttribute("aria-pressed", "true");
+        expect(claro).toHaveClass("bg-accent", "ring-1", "ring-primary");
+        expect(screen.getByRole("button", { name: "Oscuro" })).toHaveAttribute("aria-pressed", "false");
+        expect(screen.getByRole("button", { name: "Sistema" })).toHaveAttribute("aria-pressed", "false");
         expect(screen.getByText("Tema seleccionado")).toBeInTheDocument();
+    });
+
+    it("no marca un tema antes de que la preferencia esté disponible durante la hidratación", async () => {
+        theme = undefined;
+        const user = userEvent.setup();
+        render(<UserProfileMenu profile={profile} />);
+
+        await user.click(screen.getByRole("button", { name: "Abrir perfil de Daniela Soto" }));
+
+        expect(screen.getByRole("button", { name: "Claro" })).toHaveAttribute("aria-pressed", "false");
+        expect(screen.getByRole("button", { name: "Oscuro" })).toHaveAttribute("aria-pressed", "false");
+        expect(screen.getByRole("button", { name: "Sistema" })).toHaveAttribute("aria-pressed", "false");
+        expect(screen.queryByText("Tema seleccionado")).not.toBeInTheDocument();
     });
 
     it("ejecuta el cierre de sesión al seleccionar la opción del menú", async () => {

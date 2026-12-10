@@ -97,7 +97,7 @@ export function UserProfileMenu({ profile }: { profile: LayoutUserProfile }): Re
                     type="button"
                     variant="ghost"
                     disabled={cerrandoSesion}
-                    className="w-full justify-start gap-2 text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring dark:text-red-300 dark:hover:text-red-300"
+                    className="w-full justify-start gap-2 text-destructive hover:bg-destructive/10 hover:text-red-800 focus-visible:ring-2 focus-visible:ring-ring dark:text-red-300 dark:hover:text-red-300"
                     onClick={() => {
                         iniciarCierreSesion(async () => {
                             await cerrarSesion();
