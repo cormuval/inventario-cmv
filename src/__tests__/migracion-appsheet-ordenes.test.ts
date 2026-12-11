@@ -130,7 +130,7 @@ describe("reglas de órdenes", () => {
             lote: "L1",
             ordenEntradaId: "e1"
         });
-        expect(r.aceptados[1]).toMatchObject({ lote: "SIN LOTE", fechaCaducidad: new Date(Date.UTC(9999, 11, 31)) });
+        expect(r.aceptados[1]).toMatchObject({ lote: "SIN LOTE", fechaCaducidad: new Date(Date.UTC(2099, 11, 31)) });
         expect(r.rechazos.map((x) => [x.clave, x.regla])).toEqual([
             ["d2", "orden_no_migrada"],
             ["d3", "orden_inexistente"],

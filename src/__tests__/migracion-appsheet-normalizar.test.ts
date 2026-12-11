@@ -85,7 +85,7 @@ describe("normalizar", () => {
         expect(tabla.leidos).toBe(3);
     });
 
-    it("normalizarLoteCaducidad usa SIN LOTE y 9999-12-31 con advertencias", () => {
+    it("normalizarLoteCaducidad usa SIN LOTE y 2099-12-31 con advertencias", () => {
         const r = normalizarLoteCaducidad("Stock", "s1", "  ", null);
         expect(r.lote).toBe(LOTE_SIN_LOTE);
         expect(r.fechaCaducidad).toEqual(CADUCIDAD_SIN_FECHA);
@@ -97,8 +97,8 @@ describe("normalizar", () => {
         expect(ok.advertencias).toEqual([]);
     });
 
-    it("CADUCIDAD_SIN_FECHA usa el centinela 9999-12-31", () => {
-        expect(CADUCIDAD_SIN_FECHA.toISOString().startsWith("9999-12-31")).toBe(true);
+    it("CADUCIDAD_SIN_FECHA usa el centinela 2099-12-31", () => {
+        expect(CADUCIDAD_SIN_FECHA.toISOString().startsWith("2099-12-31")).toBe(true);
     });
 
     it("limpiarCodigo descarta valores basura y conserva códigos válidos", () => {
@@ -126,6 +126,8 @@ describe("normalizar", () => {
     it("fechaHoraSantiago convierte hora local leída como UTC al instante real en America/Santiago", () => {
         expect(fechaHoraSantiago(new Date("2026-07-01T00:00:00Z")).toISOString()).toBe("2026-07-01T04:00:00.000Z");
         expect(fechaHoraSantiago(new Date("2026-01-15T00:00:00Z")).toISOString()).toBe("2026-01-15T03:00:00.000Z");
+        expect(fechaHoraSantiago(new Date("2026-04-05T00:00:00Z")).toISOString()).toBe("2026-04-05T04:00:00.000Z");
+        expect(fechaHoraSantiago(new Date("2026-09-06T01:00:00Z")).toISOString()).toBe("2026-09-06T04:00:00.000Z");
     });
 
     it("claveComparable ignora mayúsculas y acentos como utf8mb4_unicode_ci", () => {

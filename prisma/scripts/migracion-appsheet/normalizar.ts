@@ -155,7 +155,7 @@ export function normalizarLoteCaducidad(tabla: Tabla, clave: string, lote: Valor
         advertencias.push(rechazo(tabla, clave, "lote_vacio", `Lote vacío: se usa "${LOTE_SIN_LOTE}"`));
     }
     if (fechaCaducidad === null) {
-        advertencias.push(rechazo(tabla, clave, "caducidad_nula", "Caducidad nula: se usa 9999-12-31"));
+        advertencias.push(rechazo(tabla, clave, "caducidad_nula", "Caducidad nula: se usa 2099-12-31"));
     }
     return {
         lote: loteLimpio === null ? LOTE_SIN_LOTE : recortar(loteLimpio),
