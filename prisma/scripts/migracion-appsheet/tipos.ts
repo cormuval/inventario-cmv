@@ -11,6 +11,7 @@ export const CENTRO_ADMINISTRACION_ID = "centro-administracion-das";
 export const LOTE_SIN_LOTE = "SIN LOTE";
 export const CADUCIDAD_SIN_FECHA = new Date(Date.UTC(2099, 11, 31));
 export const TIPO_SALIDA_OTROS_CENTROS = "A Otros Centros";
+export const TIPO_SALIDA_OTRA_BODEGA = "A otra bodega";
 export const DOMINIO_INSTITUCIONAL = "@cmvalparaiso.cl";
 
 export const TABLAS = [
@@ -220,12 +221,17 @@ export interface OrdenSalidaDestino {
     fecha: Date;
     usuarioId: string;
     bodegaId: string;
+    bodegaDestinoId: string | null;
     tipoSalida: string;
     centroId: string;
+    centroDestinoId: string | null;
     destino: string;
     codigoSalida: string | null;
     enviarCorreo: boolean;
     correoDestino: string | null;
+    fechaEnvioCorreo: null;
+    estadoPrestamo: "RECEPCIONADO" | null;
+    codigoRecepcion: null;
 }
 
 export interface OrdenSalidaDetalleDestino {
