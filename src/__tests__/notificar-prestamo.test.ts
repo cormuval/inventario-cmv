@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// utils
+import { fechaHoyChile } from "@/shared/utils/filtros-registros";
+
 // lib
 import * as correoLib from "@/shared/lib/correo";
 import { AuditLogger } from "@/shared/lib/logger";
@@ -454,7 +457,7 @@ describe("Integración con crearOrdenSalida al emitir préstamos", () => {
 
     function crearFormDataPrestamo(correoDestino?: string): FormData {
         const fd = new FormData();
-        fd.append("fecha", new Date().toISOString().split("T")[0]);
+        fd.append("fecha", fechaHoyChile());
         fd.append("centroId", "centro-1");
         fd.append("bodegaId", "b1");
         fd.append("tipoSalida", "A Otros Centros");
