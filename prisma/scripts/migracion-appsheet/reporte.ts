@@ -7,10 +7,11 @@ import { TABLAS, type MigracionTransformada, type Rechazo, type Tabla } from "./
 export interface ResumenTabla {
     tabla: Tabla;
     leidos: number;
-    aceptados: number;
+    migrados: number;
     rechazados: number;
     advertencias: number;
     insertados: number | null;
+    cuadra: boolean;
 }
 
 export interface Diferencia {
@@ -113,13 +114,16 @@ export function calcularDescuadreStock(migracion: MigracionTransformada): FilaDe
 export function construirResumen(migracion: MigracionTransformada, insertados: Partial<Record<Tabla, number>> | null): ResumenTabla[] {
     return TABLAS.map((tabla) => {
         const datos = migracion[tabla];
+        const migrados = datos.aceptados.length;
+        const rechazados = datos.rechazos.length;
         return {
             tabla,
             leidos: datos.leidos,
-            aceptados: datos.aceptados.length,
-            rechazados: datos.rechazos.length,
+            migrados,
+            rechazados,
             advertencias: datos.advertencias.length,
-            insertados: insertados === null ? null : (insertados[tabla] ?? 0)
+            insertados: insertados === null ? null : (insertados[tabla] ?? 0),
+            cuadra: datos.leidos === migrados + rechazados
         };
     });
 }
@@ -131,6 +135,23 @@ function celda(valor: string): string {
 export function aCsv(filas: Rechazo[]): string {
     const lineas = filas.map((fila) => [fila.clave, fila.regla, fila.detalle].map(celda).join(","));
     return ["clave,regla,detalle", ...lineas].join("\n") + "\n";
+}
+
+export function descuadreACsv(filas: FilaDescuadre[]): string {
+    const lineas = filas.map((fila) =>
+        [
+            String(fila.productoId),
+            fila.bodegaId,
+            fila.lote,
+            fila.caducidad,
+            String(fila.calculado),
+            String(fila.saldo),
+            String(fila.diferencia)
+        ]
+            .map(celda)
+            .join(",")
+    );
+    return ["productoId,bodegaId,lote,caducidad,calculado,saldo,diferencia", ...lineas].join("\n") + "\n";
 }
 
 export function validarCarga(migracion: MigracionTransformada, destino: DestinoCargado): Diferencia[] {
@@ -157,7 +178,10 @@ function json(valor: unknown): string {
 }
 
 export function archivosReporte(migracion: MigracionTransformada, resumen: ResumenTabla[], diferencias: Diferencia[] | null): Record<string, string> {
-    const archivos: Record<string, string> = { "resumen.json": json(resumen), "reasignaciones.json": json(migracion.reasignaciones) };
+    const archivos: Record<string, string> = {
+        "resumen.json": json(resumen),
+        "descuadre-stock.csv": descuadreACsv(calcularDescuadreStock(migracion))
+    };
     for (const tabla of TABLAS) {
         const datos = migracion[tabla];
         if (datos.rechazos.length > 0) archivos[`rechazos-${tabla}.csv`] = aCsv(datos.rechazos);

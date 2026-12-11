@@ -130,7 +130,9 @@ export function transformarStock(filas: StockOrigen[], contexto: ContextoStock):
             cantidadDisponible: cantidadTotal,
             stockMinimo: 0
         });
-        resultado.advertencias.push(...ganador.advertencias);
+        for (const candidato of grupo) {
+            resultado.advertencias.push(...candidato.advertencias);
+        }
 
         if (!esProductoCompatibleConBodega(ganador.bodegaTipo, ganador.lineaProducto)) {
             resultado.advertencias.push(

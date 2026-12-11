@@ -149,6 +149,34 @@ describe("reglas de stock", () => {
             ["s3", "linea_incompatible"]
         ]);
     });
+
+    it("al consolidar conserva las advertencias tanto de filas perdedoras como del ganador", () => {
+        const r = transformarStock(
+            [
+                stock({
+                    ID_Stock: "s1",
+                    Lote: "SIN LOTE",
+                    Cantidad_Disponible: null,
+                    Fecha_Ultima_Actualizacion: "2026-01-01"
+                }),
+                stock({
+                    ID_Stock: "s2",
+                    Lote: "   ",
+                    Cantidad_Disponible: 5,
+                    Fecha_Ultima_Actualizacion: "2026-06-01"
+                })
+            ],
+            contextoStock()
+        );
+
+        expect(r.aceptados).toHaveLength(1);
+        expect(r.aceptados[0]).toMatchObject({ id: "s2", cantidadDisponible: 5, stockMinimo: 0, lote: "SIN LOTE" });
+        expect(r.rechazos.map((x) => [x.clave, x.regla])).toEqual([["s1", "stock_consolidado"]]);
+        expect(r.advertencias.map((a) => [a.clave, a.regla])).toEqual([
+            ["s1", "cantidad_nula"],
+            ["s2", "lote_vacio"]
+        ]);
+    });
 });
 
 describe("calcularDescuadreStock", () => {
