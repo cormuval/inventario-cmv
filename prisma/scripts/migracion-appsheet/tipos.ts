@@ -10,7 +10,7 @@ export const CENTRO_ADMINISTRACION_ID = "centro-administracion-das";
 export const USUARIO_TECNICO_ID = "migracion-appsheet";
 export const USUARIO_TECNICO_EMAIL = "migracion-appsheet@cmvalparaiso.cl";
 export const LOTE_SIN_LOTE = "SIN LOTE";
-export const CADUCIDAD_SIN_FECHA = new Date(Date.UTC(2099, 11, 31));
+export const CADUCIDAD_SIN_FECHA = new Date(Date.UTC(9999, 11, 31));
 export const TIPO_SALIDA_OTROS_CENTROS = "A Otros Centros";
 export const DOMINIO_INSTITUCIONAL = "@cmvalparaiso.cl";
 

@@ -6,7 +6,7 @@ import { CADUCIDAD_SIN_FECHA, LOTE_SIN_LOTE, type Rechazo, type Tabla, type Tabl
 export function texto(valor: Valor | undefined): string | null {
     if (valor === null || valor === undefined) return null;
     const limpio = (valor instanceof Date ? valor.toISOString() : String(valor)).trim();
-    return limpio === "" ? null : limpio;
+    return limpio === "" || limpio.toLowerCase() === "null" ? null : limpio;
 }
 
 export function booleano(valor: Valor | undefined): boolean {
@@ -51,6 +51,69 @@ export function claveComparable(valor: string): string {
     return valor.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 }
 
+const CODIGOS_BASURA = new Set(["no aplica", "codigo_predeterminado", "1234"]);
+
+// R11: descarta placeholders, dígitos repetidos (0000, 1111) y correos en campos de código.
+export function limpiarCodigo(valor: Valor | undefined): string | null {
+    const limpio = texto(valor);
+    if (limpio === null) return null;
+    if (limpio.includes("@")) return null;
+    if (CODIGOS_BASURA.has(claveComparable(limpio))) return null;
+    if (/^(\d)\1+$/.test(limpio)) return null;
+    return limpio;
+}
+
+const TIPOS_SALIDA_EQUIVALENCIA: Readonly<Record<string, string>> = {
+    consumo: "Consumo Interno",
+    "a otra bodega": "A otra bodega"
+};
+
+// R6: adapta los nombres de AppSheet a los valores que usa la app.
+export function normalizarTipoSalida(valor: string): string {
+    return TIPOS_SALIDA_EQUIVALENCIA[claveComparable(valor.trim())] ?? valor;
+}
+
+const FORMATEADOR_SANTIAGO = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Santiago",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23"
+});
+
+function offsetSantiagoMs(instante: Date): number {
+    let anio = 0;
+    let mes = 1;
+    let dia = 1;
+    let hora = 0;
+    let minuto = 0;
+    let segundo = 0;
+    for (const parte of FORMATEADOR_SANTIAGO.formatToParts(instante)) {
+        if (parte.type === "year") anio = Number(parte.value);
+        else if (parte.type === "month") mes = Number(parte.value);
+        else if (parte.type === "day") dia = Number(parte.value);
+        else if (parte.type === "hour") hora = Number(parte.value) % 24;
+        else if (parte.type === "minute") minuto = Number(parte.value);
+        else if (parte.type === "second") segundo = Number(parte.value);
+    }
+    const comoUtc = new Date(0);
+    comoUtc.setUTCFullYear(anio, mes - 1, dia);
+    comoUtc.setUTCHours(hora, minuto, segundo, 0);
+    const instanteSinMs = instante.getTime() - instante.getUTCMilliseconds();
+    return comoUtc.getTime() - instanteSinMs;
+}
+
+// MySQL entrega DATETIME en hora local sin zona como si fuera UTC; reconstruye el instante real en America/Santiago.
+export function fechaHoraSantiago(valor: Date): Date {
+    const msLocal = valor.getTime();
+    if (Number.isNaN(msLocal)) return new Date(Number.NaN);
+    const candidato = new Date(msLocal - offsetSantiagoMs(valor));
+    return new Date(msLocal - offsetSantiagoMs(candidato));
+}
+
 export function claveFecha(valor: Date): string {
     return valor.toISOString().slice(0, 10);
 }
@@ -92,7 +155,7 @@ export function normalizarLoteCaducidad(tabla: Tabla, clave: string, lote: Valor
         advertencias.push(rechazo(tabla, clave, "lote_vacio", `Lote vacío: se usa "${LOTE_SIN_LOTE}"`));
     }
     if (fechaCaducidad === null) {
-        advertencias.push(rechazo(tabla, clave, "caducidad_nula", "Caducidad nula: se usa 2099-12-31"));
+        advertencias.push(rechazo(tabla, clave, "caducidad_nula", "Caducidad nula: se usa 9999-12-31"));
     }
     return {
         lote: loteLimpio === null ? LOTE_SIN_LOTE : recortar(loteLimpio),
