@@ -214,7 +214,7 @@ describe("caducidad (R5)", () => {
             ]
         };
 
-        const r = transformarTodo(datos, { usuariosDestino: [], ahora: AHORA });
+        const r = transformarTodo(datos, { ahora: AHORA, limite: null });
 
         expect(r.OrdenEntradaDetalle.aceptados.map((d) => [d.id, d.fechaCaducidad])).toEqual([
             ["de1", new Date(Date.UTC(2027, 2, 31))],

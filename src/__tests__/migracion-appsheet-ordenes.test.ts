@@ -262,7 +262,7 @@ describe("reglas de órdenes", () => {
             stock: []
         };
 
-        const r = transformarTodo(datos, { usuariosDestino: [], ahora: AHORA });
+        const r = transformarTodo(datos, { ahora: AHORA, limite: null });
 
         expect(r.OrdenEntrada.aceptados.map((e) => e.id)).toEqual(["e1"]);
         expect(r.OrdenEntrada.aceptados[0].codigoRecepcion).toBeNull();

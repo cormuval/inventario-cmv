@@ -102,6 +102,56 @@ function adjuntarAdvertenciasCaducidad<T>(tabla: TablaTransformada<T>, advertenc
     }
 }
 
+function aplicarLimiteOrdenes<TOrden extends { id: string }, TDetalle extends { id: string }>(
+    tablaOrden: Tabla,
+    tablaDetalle: Tabla,
+    ordenes: TablaTransformada<TOrden>,
+    detalles: TablaTransformada<TDetalle>,
+    obtenerOrdenId: (detalle: TDetalle) => string,
+    limite: number | null
+): { ordenes: TablaTransformada<TOrden>; detalles: TablaTransformada<TDetalle> } {
+    if (limite === null || ordenes.aceptados.length <= limite) {
+        return { ordenes, detalles };
+    }
+
+    const ordenesAceptadas = ordenes.aceptados.slice(0, limite);
+    const ordenesOmitidas = ordenes.aceptados.slice(limite);
+    const idsPermitidos = new Set(ordenesAceptadas.map((orden) => orden.id));
+    const idsOrdenesOmitidas = new Set(ordenesOmitidas.map((orden) => orden.id));
+
+    const detallesAceptados: TDetalle[] = [];
+    const rechazosDetalles = [...detalles.rechazos];
+    const idsDetallesOmitidos = new Set<string>();
+    for (const detalle of detalles.aceptados) {
+        if (idsPermitidos.has(obtenerOrdenId(detalle))) {
+            detallesAceptados.push(detalle);
+        } else {
+            idsDetallesOmitidos.add(detalle.id);
+            rechazosDetalles.push(rechazo(tablaDetalle, detalle.id, "limite", `Detalle omitido por --limite=${limite}`));
+        }
+    }
+
+    const rechazosOrdenes = [
+        ...ordenes.rechazos,
+        ...ordenesOmitidas.map((orden) => rechazo(tablaOrden, orden.id, "limite", `Orden omitida por --limite=${limite}`))
+    ];
+
+    return {
+        ordenes: {
+            leidos: ordenes.leidos,
+            aceptados: ordenesAceptadas,
+            rechazos: rechazosOrdenes,
+            advertencias: ordenes.advertencias.filter((advertencia) => !idsOrdenesOmitidas.has(advertencia.clave))
+        },
+        detalles: {
+            leidos: detalles.leidos,
+            aceptados: detallesAceptados,
+            rechazos: rechazosDetalles,
+            advertencias: detalles.advertencias.filter((advertencia) => !idsDetallesOmitidos.has(advertencia.clave))
+        }
+    };
+}
+
 export function transformarTodo(origen: DatosOrigen, contexto: ContextoMigracion): MigracionTransformada {
     const Centro = transformarCentros(origen.centros);
     const centros = new Set(Centro.aceptados.map((centro) => centro.id));
@@ -171,15 +221,32 @@ export function transformarTodo(origen: DatosOrigen, contexto: ContextoMigracion
     });
     adjuntarAdvertenciasCaducidad(OrdenSalidaDetalle, salidaDetallesConCaducidad.advertencias);
 
-    const OrdenEntrada = rechazarOrdenesSinDetalle(
+    const OrdenEntradaConDetalle = rechazarOrdenesSinDetalle(
         "OrdenEntrada",
         OrdenEntradaCruda,
         new Set(OrdenEntradaDetalle.aceptados.map((detalle) => detalle.ordenEntradaId))
     );
-    const OrdenSalida = rechazarOrdenesSinDetalle(
+    const OrdenSalidaConDetalle = rechazarOrdenesSinDetalle(
         "OrdenSalida",
         OrdenSalidaCruda,
         new Set(OrdenSalidaDetalle.aceptados.map((detalle) => detalle.ordenSalidaId))
+    );
+
+    const entradasLimitadas = aplicarLimiteOrdenes(
+        "OrdenEntrada",
+        "OrdenEntradaDetalle",
+        OrdenEntradaConDetalle,
+        OrdenEntradaDetalle,
+        (detalle) => detalle.ordenEntradaId,
+        contexto.limite
+    );
+    const salidasLimitadas = aplicarLimiteOrdenes(
+        "OrdenSalida",
+        "OrdenSalidaDetalle",
+        OrdenSalidaConDetalle,
+        OrdenSalidaDetalle,
+        (detalle) => detalle.ordenSalidaId,
+        contexto.limite
     );
 
     const Stock = transformarStock(stockConCaducidad.filas, {
@@ -196,11 +263,10 @@ export function transformarTodo(origen: DatosOrigen, contexto: ContextoMigracion
         Unidad,
         Producto,
         Usuario: usuarios.tabla,
-        OrdenEntrada,
-        OrdenEntradaDetalle,
-        OrdenSalida,
-        OrdenSalidaDetalle,
-        Stock,
-        reasignaciones: Object.fromEntries(usuarios.reasignaciones)
+        OrdenEntrada: entradasLimitadas.ordenes,
+        OrdenEntradaDetalle: entradasLimitadas.detalles,
+        OrdenSalida: salidasLimitadas.ordenes,
+        OrdenSalidaDetalle: salidasLimitadas.detalles,
+        Stock
     };
 }

@@ -277,8 +277,7 @@ describe("calcularDescuadreStock", () => {
                 ],
                 rechazos: [],
                 advertencias: []
-            },
-            reasignaciones: {}
+            }
         };
     }
 
@@ -459,7 +458,7 @@ describe("transformarTodo", () => {
     }
 
     it("encadena las reglas: excluye Centro Prueba en cascada y rechaza usuario inexistente", () => {
-        const r = transformarTodo(origen(), { usuariosDestino: [], ahora: AHORA });
+        const r = transformarTodo(origen(), { ahora: AHORA, limite: null });
         expect(r.Centro.aceptados.map((c) => c.id)).toEqual(["c1"]);
         expect(r.Bodega.rechazos.map((x) => x.regla)).toEqual(["centro_prueba"]);
         expect(r.OrdenEntrada.rechazos.map((x) => [x.clave, x.regla])).toEqual([["e2", "centro_prueba"]]);
@@ -475,15 +474,9 @@ describe("transformarTodo", () => {
     });
 
     it("es determinista", () => {
-        const a = transformarTodo(origen(), { usuariosDestino: [], ahora: AHORA });
-        const b = transformarTodo(origen(), { usuariosDestino: [], ahora: AHORA });
+        const a = transformarTodo(origen(), { ahora: AHORA, limite: null });
+        const b = transformarTodo(origen(), { ahora: AHORA, limite: null });
         expect(a).toEqual(b);
-    });
-
-    it("no reasigna usuarios por email del destino", () => {
-        const r = transformarTodo(origen(), { usuariosDestino: [{ id: "admin-seed", email: "ana@cmvalparaiso.cl" }], ahora: AHORA });
-        expect(r.reasignaciones).toEqual({});
-        expect(r.OrdenEntrada.aceptados[0].usuarioId).toBe("u1");
     });
 
     it("asigna la misma caducidad a un detalle de salida y una fila de stock con caducidad nula y sin coincidencia en el índice", () => {
@@ -526,7 +519,7 @@ describe("transformarTodo", () => {
             stock: [stock({ ID_Stock: "st1", ID_Product: 10, ID_Bodega: "b1", Lote: "L-SIN-CAD", Fecha_Caducidad: null, Cantidad_Disponible: 5 })]
         };
 
-        const r = transformarTodo(datos, { usuariosDestino: [], ahora: AHORA });
+        const r = transformarTodo(datos, { ahora: AHORA, limite: null });
 
         expect(r.OrdenSalidaDetalle.aceptados).toHaveLength(1);
         expect(r.Stock.aceptados).toHaveLength(1);

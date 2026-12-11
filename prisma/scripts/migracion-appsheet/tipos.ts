@@ -1,13 +1,12 @@
 // Tipos y constantes de la migración AppSheet -> Inventario CMV.
-// Spec: docs/superpowers/specs/2026-10-29-migracion-appsheet-design.md
+// Spec: docs/superpowers/specs/2026-12-10-migracion-appsheet-design.md
 
 export const CENTRO_PRUEBA_ID = "3d3f9a13";
 export const ROL_ADMIN_ASEO_ID = "dac3497d";
 export const ROL_VISUALIZADOR_ID = "R04";
 export const ROL_ENCARGADO_CENTRO_ID = "R02";
 export const ROL_ENCARGADO_BODEGA_ID = "R03";
-export const ROLES_DESTINO: readonly string[] = ["R01", "R02", "R03", "R06", "R07"];
-export const CENTRO_ADMINISTRACION_ID = "centro-administracion-das";
+export const ROLES_DESTINO: readonly string[] = ["R01", "R02", "R03", "R06", "R07", "R08"];
 export const LOTE_SIN_LOTE = "SIN LOTE";
 export const CADUCIDAD_SIN_FECHA = new Date(Date.UTC(2099, 11, 31));
 export const TIPO_SALIDA_OTROS_CENTROS = "A Otros Centros";
@@ -254,14 +253,9 @@ export interface StockDestino {
     fechaCaducidad: Date;
 }
 
-export interface UsuarioExistente {
-    id: string;
-    email: string;
-}
-
 export interface ContextoMigracion {
-    usuariosDestino: UsuarioExistente[];
     ahora: Date;
+    limite: number | null;
 }
 
 export interface MigracionTransformada {
@@ -275,6 +269,4 @@ export interface MigracionTransformada {
     OrdenSalida: TablaTransformada<OrdenSalidaDestino>;
     OrdenSalidaDetalle: TablaTransformada<OrdenSalidaDetalleDestino>;
     Stock: TablaTransformada<StockDestino>;
-    // ID de usuario AppSheet -> ID de usuario en el destino
-    reasignaciones: Record<string, string>;
 }

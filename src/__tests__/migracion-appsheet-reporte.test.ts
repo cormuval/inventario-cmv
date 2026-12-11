@@ -23,7 +23,7 @@ function origenMinimo(): DatosOrigen {
     };
 }
 
-const MIGRACION = transformarTodo(origenMinimo(), { usuariosDestino: [], ahora: new Date(Date.UTC(2026, 9, 29)) });
+const MIGRACION = transformarTodo(origenMinimo(), { ahora: new Date(Date.UTC(2026, 9, 29)), limite: null });
 
 function destinoCompleto(): DestinoCargado {
     const ids = Object.fromEntries(
