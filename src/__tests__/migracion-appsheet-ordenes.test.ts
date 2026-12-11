@@ -17,8 +17,7 @@ function contexto(): ContextoOrdenes {
         bodegas: new Map([["b1", "c1"], ["b2", "c2"]]),
         bodegasPrueba: new Set(["bp"]),
         nombresCentro: new Map([["c1", "Cesfam Placeres"], ["c2", "Cesfam Padre Damian"]]),
-        resolverUsuario: (id) =>
-            id === "u1" ? { id: "u1", advertencia: null } : { id: "migracion-appsheet", advertencia: `Usuario ${String(id)} no migrado` }
+        resolverUsuario: (id) => (id === "u1" ? "u1" : null)
     };
 }
 
@@ -73,10 +72,10 @@ describe("reglas de órdenes", () => {
         ]);
     });
 
-    it("órdenes con usuario inexistente quedan con el usuario técnico y advertencia", () => {
+    it("órdenes con usuario inexistente se rechazan", () => {
         const r = transformarEntradas([entrada({ ID_User: "fantasma" })], contexto());
-        expect(r.aceptados[0].usuarioId).toBe("migracion-appsheet");
-        expect(r.advertencias.map((a) => [a.clave, a.regla])).toEqual([["e1", "usuario_inexistente"]]);
+        expect(r.aceptados).toEqual([]);
+        expect(r.rechazos.map((x) => [x.clave, x.regla])).toEqual([["e1", "usuario_inexistente"]]);
     });
 
     it("salidas: convierte Enviar_Correo y recorta el correo destino", () => {

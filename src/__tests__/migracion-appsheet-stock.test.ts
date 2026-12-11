@@ -127,16 +127,17 @@ describe("transformarTodo", () => {
         };
     }
 
-    it("encadena las reglas: excluye Centro Prueba en cascada y asigna el usuario técnico", () => {
+    it("encadena las reglas: excluye Centro Prueba en cascada y rechaza usuario inexistente", () => {
         const r = transformarTodo(origen(), { usuariosDestino: [], ahora: AHORA });
         expect(r.Centro.aceptados.map((c) => c.id)).toEqual(["c1"]);
         expect(r.Bodega.rechazos.map((x) => x.regla)).toEqual(["centro_prueba"]);
         expect(r.OrdenEntrada.rechazos.map((x) => [x.clave, x.regla])).toEqual([["e2", "centro_prueba"]]);
         expect(r.OrdenEntradaDetalle.rechazos.map((x) => [x.clave, x.regla])).toEqual([["d2", "orden_no_migrada"]]);
-        expect(r.OrdenSalida.aceptados[0].usuarioId).toBe("migracion-appsheet");
-        expect(r.OrdenSalidaDetalle.aceptados).toHaveLength(1);
+        expect(r.OrdenSalida.aceptados).toEqual([]);
+        expect(r.OrdenSalida.rechazos.map((x) => [x.clave, x.regla])).toEqual([["s1", "usuario_inexistente"]]);
+        expect(r.OrdenSalidaDetalle.rechazos.map((x) => [x.clave, x.regla])).toEqual([["x1", "orden_no_migrada"]]);
         expect(r.Stock.aceptados).toHaveLength(1);
-        expect(r.Usuario.aceptados.map((u) => u.id)).toEqual(["u1", "migracion-appsheet"]);
+        expect(r.Usuario.aceptados.map((u) => u.id)).toEqual(["u1"]);
     });
 
     it("es determinista", () => {
@@ -145,9 +146,9 @@ describe("transformarTodo", () => {
         expect(a).toEqual(b);
     });
 
-    it("reasigna órdenes de un usuario cuyo email ya existe en el destino", () => {
+    it("no reasigna usuarios por email del destino", () => {
         const r = transformarTodo(origen(), { usuariosDestino: [{ id: "admin-seed", email: "ana@cmvalparaiso.cl" }], ahora: AHORA });
-        expect(r.reasignaciones).toEqual({ u1: "admin-seed" });
-        expect(r.OrdenEntrada.aceptados[0].usuarioId).toBe("admin-seed");
+        expect(r.reasignaciones).toEqual({});
+        expect(r.OrdenEntrada.aceptados[0].usuarioId).toBe("u1");
     });
 });

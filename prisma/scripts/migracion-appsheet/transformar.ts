@@ -33,11 +33,10 @@ export function transformarTodo(origen: DatosOrigen, contexto: ContextoMigracion
 
     const usuarios = transformarUsuarios(origen.usuarios, {
         centros,
-        bodegas,
-        usuariosDestino: contexto.usuariosDestino,
+        bodegas: Bodega.aceptados,
         ordenesPorUsuario: contarOrdenesPorUsuario([...origen.entradas.map((e) => e.ID_User), ...origen.salidas.map((s) => s.ID_User)])
     });
-    const contextoOrdenes = { bodegas, bodegasPrueba, nombresCentro, resolverUsuario: crearResolverUsuario(usuarios, contexto.usuariosDestino) };
+    const contextoOrdenes = { bodegas, bodegasPrueba, nombresCentro, resolverUsuario: crearResolverUsuario(usuarios) };
 
     const OrdenEntrada = transformarEntradas(origen.entradas, contextoOrdenes);
     const OrdenSalida = transformarSalidas(origen.salidas, contextoOrdenes);

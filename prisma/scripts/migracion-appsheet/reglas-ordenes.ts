@@ -45,12 +45,6 @@ function validarBodega(tabla: Tabla, clave: string, valor: Valor, contexto: Cont
     return { ok: false, rechazo: rechazo(tabla, clave, "bodega_inexistente", `Bodega ${bodegaId ?? "vacía"} no migrada`) };
 }
 
-function resolverUsuario(tabla: Tabla, clave: string, valor: Valor, contexto: ContextoOrdenes, advertencias: Rechazo[]): string {
-    const resuelto = contexto.resolverUsuario(valor);
-    if (resuelto.advertencia !== null) advertencias.push(rechazo(tabla, clave, "usuario_inexistente", resuelto.advertencia));
-    return resuelto.id;
-}
-
 export function transformarEntradas(filas: OrdenEntradaOrigen[], contexto: ContextoOrdenes): TablaTransformada<OrdenEntradaDestino> {
     const resultado = nuevaTabla<OrdenEntradaDestino>(filas.length);
     const vistos = new Set<string>();
@@ -72,8 +66,12 @@ export function transformarEntradas(filas: OrdenEntradaOrigen[], contexto: Conte
             resultado.rechazos.push(rechazo("OrdenEntrada", id, "campo_requerido", "Fecha u origen vacío"));
             continue;
         }
+        const usuarioId = contexto.resolverUsuario(fila.ID_User);
+        if (usuarioId === null) {
+            resultado.rechazos.push(rechazo("OrdenEntrada", id, "usuario_inexistente", `Usuario ${texto(fila.ID_User) ?? "vacío"} no migrado`));
+            continue;
+        }
         const advertencias: Rechazo[] = [];
-        const usuarioId = resolverUsuario("OrdenEntrada", id, fila.ID_User, contexto, advertencias);
         const guiaDespacho = texto(fila.GuiaDespacho);
         const codigoRecepcion = texto(fila.Codigo_Recepcion);
         resultado.aceptados.push({
@@ -121,7 +119,11 @@ export function transformarSalidas(filas: OrdenSalidaOrigen[], contexto: Context
             destino = `${destino} — ${nombreDestino}`;
             advertencias.push(rechazo("OrdenSalida", id, "centro_destino", `Centro de destino ${nombreDestino} se registra en el destino`));
         }
-        const usuarioId = resolverUsuario("OrdenSalida", id, fila.ID_User, contexto, advertencias);
+        const usuarioId = contexto.resolverUsuario(fila.ID_User);
+        if (usuarioId === null) {
+            resultado.rechazos.push(rechazo("OrdenSalida", id, "usuario_inexistente", `Usuario ${texto(fila.ID_User) ?? "vacío"} no migrado`));
+            continue;
+        }
         const codigoSalida = texto(fila.Codigo_Salida);
         const correoDestino = texto(fila.Correo_Destino);
         resultado.aceptados.push({
