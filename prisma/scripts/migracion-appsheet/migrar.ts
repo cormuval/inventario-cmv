@@ -11,21 +11,27 @@
 // - --vaciar=<base> borra los datos migrables del destino (conserva Rol) antes de cargar;
 //   exige --ejecutar y repetir el nombre de la base.
 // - --limite=<n> migra solo n órdenes de entrada y n de salida (con sus detalles); maestros y stock completos.
-// - Al finalizar --ejecutar ajusta AUTO_INCREMENT de Producto y ejecuta prisma/seed.ts con SEED_DEMO=false.
+// - Antes de vaciar o insertar asegura el catálogo de roles (R01–R08); al finalizar --ejecutar
+//   ajusta AUTO_INCREMENT de Producto y ejecuta prisma/seed.ts con SEED_DEMO=false.
+// - Vaciado y carga no son una transacción: si una corrida falla, se recupera con --vaciar y re-ejecución.
 // - Re-ejecutar no duplica: se inserta por clave primaria original (skipDuplicates).
 
 // lib
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { loadEnvFile } from "node:process";
+import { fileURLToPath } from "node:url";
 import { PrismaClient, type Prisma } from "@prisma/client";
+
+// prisma
+import { ROLES_CATALOGO } from "../../roles";
 
 // migracion
 import { leerOpciones, nombreBase, validarOpciones } from "./opciones";
 import { archivosReporte, construirResumen, validarCarga, type DestinoCargado, type Diferencia } from "./reporte";
 import { transformarTodo } from "./transformar";
-import { ROLES_DESTINO, type DatosOrigen, type MigracionTransformada, type Tabla } from "./tipos";
+import { type DatosOrigen, type MigracionTransformada, type Tabla } from "./tipos";
 
 const LOTE = 1000;
 
@@ -69,11 +75,23 @@ async function leerOrigen(origen: PrismaClient): Promise<DatosOrigen> {
     return datos as unknown as DatosOrigen;
 }
 
-async function verificarDestino(destino: PrismaClient): Promise<void> {
-    const roles = await destino.rol.findMany({ select: { id: true } });
-    const faltantes = ROLES_DESTINO.filter((rol) => !roles.some((existente) => existente.id === rol));
-    if (faltantes.length > 0) {
-        throw new Error(`Faltan roles en el destino: ${faltantes.join(", ")}. Ejecuta SEED_DEMO=false npm run db:seed`);
+export interface DestinoRoles {
+    rol: {
+        upsert: (args: {
+            where: { id: string };
+            update: { descripcion: string };
+            create: { id: string; descripcion: string };
+        }) => Promise<unknown>;
+    };
+}
+
+export async function asegurarRoles(destino: DestinoRoles): Promise<void> {
+    for (const { id, descripcion } of ROLES_CATALOGO) {
+        await destino.rol.upsert({
+            where: { id },
+            update: { descripcion },
+            create: { id, descripcion }
+        });
     }
 }
 
@@ -206,7 +224,7 @@ async function main(): Promise<void> {
         let insertados: Record<Tabla, number> | null = null;
         let diferencias: Diferencia[] | null = null;
         if (destino !== null) {
-            await verificarDestino(destino);
+            await asegurarRoles(destino);
             if (opciones.vaciar !== null) await vaciarDestino(destino);
             insertados = await insertar(destino, migracion);
             await ajustarAutoIncrementProducto(destino);
@@ -252,7 +270,11 @@ async function main(): Promise<void> {
     }
 }
 
-main().catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : error);
-    process.exit(1);
-});
+const esEjecucionDirecta = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (esEjecucionDirecta) {
+    main().catch((error: unknown) => {
+        console.error(error instanceof Error ? error.message : error);
+        process.exit(1);
+    });
+}
