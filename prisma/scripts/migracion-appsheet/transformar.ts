@@ -1,7 +1,8 @@
 // Orquesta las reglas en el orden de dependencias (spec, sección 6.1).
 
 // migracion
-import { texto } from "./normalizar";
+import { claveLote, construirIndiceCaducidad, resolverCaducidad, type AdvertenciaCaducidad, type IndiceCaducidad } from "./caducidad";
+import { claveFecha, entero, fecha, rechazo, recortar, texto } from "./normalizar";
 import { transformarBodegas, transformarCentros, transformarProductos, transformarUnidades } from "./reglas-maestros";
 import {
     rechazarOrdenesSinDetalle,
@@ -12,10 +13,93 @@ import {
 } from "./reglas-ordenes";
 import { transformarStock } from "./reglas-stock";
 import { contarOrdenesPorUsuario, crearResolverUsuario, transformarUsuarios } from "./reglas-usuarios";
-import { CENTRO_PRUEBA_ID, type ContextoMigracion, type DatosOrigen, type MigracionTransformada, type Valor } from "./tipos";
+import {
+    CENTRO_PRUEBA_ID,
+    LOTE_SIN_LOTE,
+    type ContextoMigracion,
+    type DatosOrigen,
+    type MigracionTransformada,
+    type Rechazo,
+    type Tabla,
+    type TablaTransformada,
+    type Valor
+} from "./tipos";
 
 function idsTexto(valores: Valor[]): Set<string> {
     return new Set(valores.map((valor) => texto(valor)).filter((id): id is string => id !== null));
+}
+
+function mapaBodegaPorOrden<T>(filas: T[], obtenerId: (fila: T) => Valor, obtenerBodega: (fila: T) => Valor): Map<string, string> {
+    const mapa = new Map<string, string>();
+    for (const fila of filas) {
+        const id = texto(obtenerId(fila));
+        const bodegaId = texto(obtenerBodega(fila));
+        if (id !== null && bodegaId !== null && !mapa.has(id)) {
+            mapa.set(id, bodegaId);
+        }
+    }
+    return mapa;
+}
+
+function detalleAdvertenciaCaducidad(regla: AdvertenciaCaducidad, original: Date | null, resuelta: Date): string {
+    const fechaOriginal = original === null ? "nula" : claveFecha(original);
+    if (regla === "caducidad_recuperada") {
+        return `Caducidad ${fechaOriginal} recuperada como ${claveFecha(resuelta)}`;
+    }
+    if (regla === "caducidad_sin_fecha") {
+        return `Caducidad ${fechaOriginal} sin coincidencia: se usa ${claveFecha(resuelta)}`;
+    }
+    return `Caducidad fuera de rango (${claveFecha(resuelta)}): se conserva`;
+}
+
+interface FilasConCaducidad<T> {
+    filas: T[];
+    advertencias: Map<string, Rechazo>;
+}
+
+function aplicarCaducidad<T extends { ID_Product: Valor; Lote: Valor; Fecha_Caducidad: Valor }>(
+    tabla: Tabla,
+    filas: T[],
+    obtenerId: (fila: T) => Valor,
+    obtenerBodega: (fila: T) => string | null,
+    indice: IndiceCaducidad
+): FilasConCaducidad<T> {
+    const advertencias = new Map<string, Rechazo>();
+    const vistos = new Set<string>();
+    const resultado = filas.map((fila) => {
+        const id = texto(obtenerId(fila));
+        const productoId = entero(fila.ID_Product);
+        const bodegaId = obtenerBodega(fila);
+        const loteLimpio = texto(fila.Lote);
+        const lote = loteLimpio === null ? LOTE_SIN_LOTE : recortar(loteLimpio);
+        const original = fecha(fila.Fecha_Caducidad);
+        const clave = productoId !== null && bodegaId !== null ? claveLote(productoId, bodegaId, lote) : "";
+        const resuelta = resolverCaducidad(original, clave, indice);
+
+        if (id !== null && !vistos.has(id)) {
+            vistos.add(id);
+            if (resuelta.advertencia !== null) {
+                advertencias.set(
+                    id,
+                    rechazo(tabla, id, resuelta.advertencia, detalleAdvertenciaCaducidad(resuelta.advertencia, original, resuelta.fecha))
+                );
+            }
+        }
+
+        return { ...fila, Fecha_Caducidad: resuelta.fecha };
+    });
+
+    return { filas: resultado, advertencias };
+}
+
+function adjuntarAdvertenciasCaducidad<T>(tabla: TablaTransformada<T>, advertenciasPorId: Map<string, Rechazo>): void {
+    if (advertenciasPorId.size === 0) return;
+    const rechazados = new Set(tabla.rechazos.filter((item) => item.regla !== "clave_duplicada").map((item) => item.clave));
+    for (const [id, advertencia] of advertenciasPorId) {
+        if (!rechazados.has(id)) {
+            tabla.advertencias.push(advertencia);
+        }
+    }
 }
 
 export function transformarTodo(origen: DatosOrigen, contexto: ContextoMigracion): MigracionTransformada {
@@ -41,16 +125,52 @@ export function transformarTodo(origen: DatosOrigen, contexto: ContextoMigracion
     const OrdenEntradaCruda = transformarEntradas(origen.entradas, contextoOrdenes);
     const OrdenSalidaCruda = transformarSalidas(origen.salidas, contextoOrdenes);
 
-    const OrdenEntradaDetalle = transformarDetallesEntrada(origen.entradaDetalles, {
+    // R5: índice de caducidad desde filas de origen para recuperar fechas nulas o < 2000 antes de transformar detalles y stock.
+    const bodegaDeEntrada = mapaBodegaPorOrden(origen.entradas, (orden) => orden.ID_OrdenEntrada, (orden) => orden.ID_Bodega);
+    const bodegaDeSalida = mapaBodegaPorOrden(origen.salidas, (orden) => orden.ID_OrdenSalida, (orden) => orden.ID_Bodega);
+    const indiceCaducidad = construirIndiceCaducidad(origen.stock, origen.entradaDetalles, bodegaDeEntrada);
+
+    const entradaDetallesConCaducidad = aplicarCaducidad(
+        "OrdenEntradaDetalle",
+        origen.entradaDetalles,
+        (fila) => fila.ID_Entrada,
+        (fila) => {
+            const ordenId = texto(fila.ID_OrdenEntrada);
+            return ordenId === null ? null : (bodegaDeEntrada.get(ordenId) ?? null);
+        },
+        indiceCaducidad
+    );
+    const salidaDetallesConCaducidad = aplicarCaducidad(
+        "OrdenSalidaDetalle",
+        origen.salidaDetalles,
+        (fila) => fila.ID_Detalle,
+        (fila) => {
+            const ordenId = texto(fila.ID_OrdenSalida);
+            return ordenId === null ? null : (bodegaDeSalida.get(ordenId) ?? null);
+        },
+        indiceCaducidad
+    );
+    const stockConCaducidad = aplicarCaducidad(
+        "Stock",
+        origen.stock,
+        (fila) => fila.ID_Stock,
+        (fila) => texto(fila.ID_Bodega),
+        indiceCaducidad
+    );
+
+    const OrdenEntradaDetalle = transformarDetallesEntrada(entradaDetallesConCaducidad.filas, {
         ordenesAceptadas: new Set(OrdenEntradaCruda.aceptados.map((orden) => orden.id)),
         ordenesOrigen: idsTexto(origen.entradas.map((orden) => orden.ID_OrdenEntrada)),
         productos: lineasProducto
     });
-    const OrdenSalidaDetalle = transformarDetallesSalida(origen.salidaDetalles, {
+    adjuntarAdvertenciasCaducidad(OrdenEntradaDetalle, entradaDetallesConCaducidad.advertencias);
+
+    const OrdenSalidaDetalle = transformarDetallesSalida(salidaDetallesConCaducidad.filas, {
         ordenesAceptadas: new Set(OrdenSalidaCruda.aceptados.map((orden) => orden.id)),
         ordenesOrigen: idsTexto(origen.salidas.map((orden) => orden.ID_OrdenSalida)),
         productos
     });
+    adjuntarAdvertenciasCaducidad(OrdenSalidaDetalle, salidaDetallesConCaducidad.advertencias);
 
     const OrdenEntrada = rechazarOrdenesSinDetalle(
         "OrdenEntrada",
@@ -63,7 +183,8 @@ export function transformarTodo(origen: DatosOrigen, contexto: ContextoMigracion
         new Set(OrdenSalidaDetalle.aceptados.map((detalle) => detalle.ordenSalidaId))
     );
 
-    const Stock = transformarStock(origen.stock, { bodegas, bodegasPrueba, productos, ahora: contexto.ahora });
+    const Stock = transformarStock(stockConCaducidad.filas, { bodegas, bodegasPrueba, productos, ahora: contexto.ahora });
+    adjuntarAdvertenciasCaducidad(Stock, stockConCaducidad.advertencias);
 
     return {
         Centro,
