@@ -7,7 +7,7 @@ import {
     transformarUsuarios,
     type ContextoUsuarios
 } from "../../prisma/scripts/migracion-appsheet/reglas-usuarios";
-import type { UsuarioOrigen } from "../../prisma/scripts/migracion-appsheet/tipos";
+import { CENTRO_PRUEBA_ID, ROL_ADMIN_ASEO_ID, type UsuarioOrigen } from "../../prisma/scripts/migracion-appsheet/tipos";
 
 function usuario(parcial: Partial<UsuarioOrigen>): UsuarioOrigen {
     return {
@@ -28,16 +28,26 @@ function usuario(parcial: Partial<UsuarioOrigen>): UsuarioOrigen {
 function contexto(parcial: Partial<ContextoUsuarios> = {}): ContextoUsuarios {
     return {
         centros: new Set(["c1", "c2"]),
-        bodegas: new Map([["b1", "c1"], ["b2", "c2"]]),
-        usuariosDestino: [],
+        bodegas: [
+            { id: "b1", centroId: "c1", tipo: "CLINICA" },
+            { id: "b2", centroId: "c2", tipo: "CLINICA" }
+        ],
         ordenesPorUsuario: new Map(),
         ...parcial
     };
 }
 
 describe("reglas de usuarios", () => {
-    it("migra un usuario válido y agrega el usuario técnico al final", () => {
-        const r = transformarUsuarios([usuario({})], contexto());
+    it("migra 2 filas válidas sin agregar usuario técnico", () => {
+        const r = transformarUsuarios(
+            [
+                usuario({ ID_User: "u1", Email: "ana@cmvalparaiso.cl" }),
+                usuario({ ID_User: "u2", Nombre: "Luis", Email: "luis@cmvalparaiso.cl", Telefono: 0 })
+            ],
+            contexto()
+        );
+        expect(r.tabla.aceptados).toHaveLength(2);
+        expect(r.tabla.rechazos).toEqual([]);
         expect(r.tabla.aceptados[0]).toEqual({
             id: "u1",
             nombre: "Ana",
@@ -51,79 +61,72 @@ describe("reglas de usuarios", () => {
             estado: true
         });
         expect(r.tabla.aceptados[1]).toMatchObject({
-            id: "migracion-appsheet",
-            email: "migracion-appsheet@cmvalparaiso.cl",
-            rolId: "R01",
-            centroId: "centro-administracion-das",
-            estado: false
+            id: "u2",
+            email: "luis@cmvalparaiso.cl",
+            telefono: null
         });
     });
 
-    it("R04 pasa a R02 con advertencia; ADMIN ASEO y roles desconocidos se rechazan", () => {
+    it("ADMIN ASEO con una sola bodega ASEO en su centro se migra como R03 con esa bodega", () => {
+        const r = transformarUsuarios(
+            [usuario({ ID_User: "a1", Email: "aseo@cmvalparaiso.cl", Rol: ROL_ADMIN_ASEO_ID, ID_Centro: "c1", ID_Bodega: null })],
+            contexto({
+                bodegas: [
+                    { id: "b1", centroId: "c1", tipo: "CLINICA" },
+                    { id: "B9", centroId: "c1", tipo: "ASEO" },
+                    { id: "B10", centroId: "c2", tipo: "ASEO" }
+                ]
+            })
+        );
+        expect(r.tabla.rechazos).toEqual([]);
+        expect(r.tabla.aceptados).toHaveLength(1);
+        expect(r.tabla.aceptados[0]).toMatchObject({ id: "a1", rolId: "R03", bodegaId: "B9" });
+    });
+
+    it("ADMIN ASEO con 0 o 2 bodegas ASEO en su centro se rechaza con admin_aseo_sin_bodega", () => {
+        const r = transformarUsuarios(
+            [
+                usuario({ ID_User: "a0", Email: "a0@cmvalparaiso.cl", Rol: ROL_ADMIN_ASEO_ID, ID_Centro: "c1" }),
+                usuario({ ID_User: "a2", Email: "a2@cmvalparaiso.cl", Rol: ROL_ADMIN_ASEO_ID, ID_Centro: "c2" })
+            ],
+            contexto({
+                bodegas: [
+                    { id: "b1", centroId: "c1", tipo: "CLINICA" },
+                    { id: "ba1", centroId: "c2", tipo: "ASEO" },
+                    { id: "ba2", centroId: "c2", tipo: "ASEO" }
+                ]
+            })
+        );
+        expect(r.tabla.aceptados).toEqual([]);
+        expect(r.tabla.rechazos.map((x) => [x.clave, x.regla])).toEqual([
+            ["a0", "admin_aseo_sin_bodega"],
+            ["a2", "admin_aseo_sin_bodega"]
+        ]);
+    });
+
+    it("VISUALIZADOR (R04) pasa a R02 con advertencia y rol desconocido se rechaza", () => {
         const r = transformarUsuarios(
             [
                 usuario({ ID_User: "v", Email: "v@cmvalparaiso.cl", Rol: "R04" }),
-                usuario({ ID_User: "a", Email: "a@cmvalparaiso.cl", Rol: "dac3497d" }),
                 usuario({ ID_User: "q", Email: "q@cmvalparaiso.cl", Rol: "R05" })
             ],
             contexto()
         );
         expect(r.tabla.aceptados.find((u) => u.id === "v")?.rolId).toBe("R02");
         expect(r.tabla.advertencias.map((a) => [a.clave, a.regla])).toContainEqual(["v", "rol_visualizador"]);
-        expect(r.tabla.rechazos.map((x) => [x.clave, x.regla])).toEqual([
-            ["a", "rol_no_migrado"],
-            ["q", "rol_desconocido"]
-        ]);
+        expect(r.tabla.rechazos.map((x) => [x.clave, x.regla])).toEqual([["q", "rol_desconocido"]]);
     });
 
-    it("el email existente en el destino se evalúa antes que rol y centro", () => {
-        const r = transformarUsuarios(
-            [usuario({ ID_User: "x9", Email: " Admin.Ejemplo@cmvalparaiso.cl", Rol: "dac3497d", ID_Centro: "3d3f9a13" })],
-            contexto({ usuariosDestino: [{ id: "usuario-admin-ejemplo", email: "admin.ejemplo@cmvalparaiso.cl" }] })
-        );
-        expect(r.reasignaciones.get("x9")).toBe("usuario-admin-ejemplo");
-        expect(r.tabla.rechazos).toEqual([]);
-        expect(r.tabla.advertencias.map((a) => a.regla)).toEqual(["email_existente_destino"]);
-        expect(r.tabla.aceptados.map((u) => u.id)).toEqual(["migracion-appsheet"]);
+    it("email externo se rechaza con email_externo", () => {
+        const r = transformarUsuarios([usuario({ ID_User: "ext", Email: "x@gmail.com" })], contexto());
+        expect(r.tabla.aceptados).toEqual([]);
+        expect(r.tabla.rechazos.map((x) => [x.clave, x.regla])).toEqual([["ext", "email_externo"]]);
     });
 
-    it("no reasigna a usuarios del destino que vienen de una ejecución anterior", () => {
-        const r = transformarUsuarios([usuario({})], contexto({ usuariosDestino: [{ id: "u1", email: "ana@cmvalparaiso.cl" }] }));
-        expect(r.reasignaciones.size).toBe(0);
-        expect(r.tabla.aceptados.map((u) => u.id)).toEqual(["u1", "migracion-appsheet"]);
-    });
-
-    it("email duplicado: gana el usuario con más órdenes y el otro se reasigna", () => {
+    it("usuario del centro de prueba o inexistente se rechaza; bodega de otro centro queda null", () => {
         const r = transformarUsuarios(
             [
-                usuario({ ID_User: "d4", Email: "repetido@cmvalparaiso.cl" }),
-                usuario({ ID_User: "1f", Email: "Repetido@cmvalparaiso.cl" })
-            ],
-            contexto({ ordenesPorUsuario: new Map([["d4", 2], ["1f", 9]]) })
-        );
-        expect(r.tabla.aceptados.map((u) => u.id)).toEqual(["1f", "migracion-appsheet"]);
-        expect(r.reasignaciones.get("d4")).toBe("1f");
-        expect(r.tabla.advertencias.map((a) => [a.clave, a.regla])).toContainEqual(["d4", "email_duplicado"]);
-    });
-
-    it("email duplicado: si el ganador es rechazado, gana el siguiente candidato sin reasignaciones", () => {
-        const r = transformarUsuarios(
-            [
-                usuario({ ID_User: "d4", Email: "repetido@cmvalparaiso.cl" }),
-                usuario({ ID_User: "1f", Email: "Repetido@cmvalparaiso.cl", Rol: "dac3497d" })
-            ],
-            contexto({ ordenesPorUsuario: new Map([["d4", 2], ["1f", 9]]) })
-        );
-        expect(r.tabla.aceptados.map((u) => u.id)).toEqual(["d4", "migracion-appsheet"]);
-        expect(r.tabla.rechazos.map((x) => [x.clave, x.regla])).toEqual([["1f", "rol_no_migrado"]]);
-        expect(r.reasignaciones.has("1f")).toBe(false);
-        expect(r.reasignaciones.has("d4")).toBe(false);
-    });
-
-    it("centro de prueba o inexistente se rechaza; bodega de otro centro queda null", () => {
-        const r = transformarUsuarios(
-            [
-                usuario({ ID_User: "p", Email: "p@cmvalparaiso.cl", ID_Centro: "3d3f9a13" }),
+                usuario({ ID_User: "p", Email: "p@cmvalparaiso.cl", ID_Centro: CENTRO_PRUEBA_ID }),
                 usuario({ ID_User: "i", Email: "i@cmvalparaiso.cl", ID_Centro: "cx" }),
                 usuario({ ID_User: "b", Email: "b@cmvalparaiso.cl", ID_Bodega: "b2" })
             ],
@@ -137,26 +140,53 @@ describe("reglas de usuarios", () => {
         expect(r.tabla.advertencias.map((a) => [a.clave, a.regla])).toContainEqual(["b", "bodega_no_migrada"]);
     });
 
-    it("email externo se migra con advertencia y teléfono 0 queda null", () => {
-        const r = transformarUsuarios([usuario({ Email: "x@alumnos.upla.cl", Telefono: 0 })], contexto());
-        expect(r.tabla.aceptados[0]).toMatchObject({ email: "x@alumnos.upla.cl", telefono: null });
-        expect(r.tabla.advertencias.map((a) => a.regla)).toContain("email_externo");
-    });
-
-    it("resolver usuario: reasigna, conserva válidos y usa el técnico para inexistentes", () => {
-        const usuarios = transformarUsuarios(
-            [usuario({ ID_User: "u1" }), usuario({ ID_User: "x9", Email: "admin@cmvalparaiso.cl" })],
-            contexto({ usuariosDestino: [{ id: "admin-seed", email: "admin@cmvalparaiso.cl" }] })
+    it("mismo email: gana el usuario con más órdenes, el otro se rechaza y cuadra leídos = aceptados + rechazos", () => {
+        const r = transformarUsuarios(
+            [
+                usuario({ ID_User: "u1", Email: "repetido@cmvalparaiso.cl" }),
+                usuario({ ID_User: "u2", Email: "Repetido@cmvalparaiso.cl" })
+            ],
+            contexto({ ordenesPorUsuario: new Map([["u1", 3], ["u2", 0]]) })
         );
-        const resolver = crearResolverUsuario(usuarios, [{ id: "admin-seed", email: "admin@cmvalparaiso.cl" }]);
-        expect(resolver("u1")).toEqual({ id: "u1", advertencia: null });
-        expect(resolver("x9")).toEqual({ id: "admin-seed", advertencia: null });
-        expect(resolver("fantasma").id).toBe("migracion-appsheet");
-        expect(resolver("fantasma").advertencia).toContain("fantasma");
-        expect(resolver(null).id).toBe("migracion-appsheet");
+        expect(r.tabla.leidos).toBe(2);
+        expect(r.tabla.aceptados.map((u) => u.id)).toEqual(["u1"]);
+        expect(r.tabla.rechazos.map((x) => [x.clave, x.regla])).toEqual([["u2", "email_duplicado"]]);
+        expect(r.tabla.aceptados.length + r.tabla.rechazos.length).toBe(2);
     });
 
-    it("contarOrdenesPorUsuario ignora nulos", () => {
-        expect(contarOrdenesPorUsuario(["a", "a", "b", null])).toEqual(new Map([["a", 2], ["b", 1]]));
+    it("email duplicado: si el candidato con más órdenes es rechazado, gana el siguiente sin reasignar al rechazado", () => {
+        const r = transformarUsuarios(
+            [
+                usuario({ ID_User: "d4", Email: "repetido@cmvalparaiso.cl" }),
+                usuario({ ID_User: "1f", Email: "Repetido@cmvalparaiso.cl", Rol: "R05" })
+            ],
+            contexto({ ordenesPorUsuario: new Map([["d4", 2], ["1f", 9]]) })
+        );
+        expect(r.tabla.aceptados.map((u) => u.id)).toEqual(["d4"]);
+        expect(r.tabla.rechazos.map((x) => [x.clave, x.regla])).toEqual([["1f", "rol_desconocido"]]);
+        expect(r.tabla.aceptados.length + r.tabla.rechazos.length).toBe(2);
+        expect(r.reasignaciones.has("1f")).toBe(false);
+        expect(r.reasignaciones.has("d4")).toBe(false);
+    });
+
+    it("crearResolverUsuario devuelve el id para válidos, reasigna duplicados y devuelve null para inexistentes", () => {
+        const usuarios = transformarUsuarios(
+            [
+                usuario({ ID_User: "u1", Email: "ana@cmvalparaiso.cl" }),
+                usuario({ ID_User: "u2", Email: "ana@cmvalparaiso.cl" }),
+                usuario({ ID_User: "ext", Email: "x@gmail.com" })
+            ],
+            contexto({ ordenesPorUsuario: new Map([["u1", 3], ["u2", 0]]) })
+        );
+        const resolver = crearResolverUsuario(usuarios);
+        expect(resolver("u1")).toBe("u1");
+        expect(resolver("u2")).toBe("u1");
+        expect(resolver("ext")).toBeNull();
+        expect(resolver("zzz")).toBeNull();
+        expect(resolver(null)).toBeNull();
+    });
+
+    it("contarOrdenesPorUsuario ignora nulos y texto null", () => {
+        expect(contarOrdenesPorUsuario(["a", "a", "b", null, "null", ""])).toEqual(new Map([["a", 2], ["b", 1]]));
     });
 });

@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// utils
+import { fechaHoyChile } from "@/shared/utils/filtros-registros";
+
 // lib
 import * as authLib from "@/shared/lib/auth";
 import { bloquearYValidarAcreditaciones } from "@/shared/lib/compatibilidad-stock-transaccional";
@@ -98,7 +101,7 @@ function crearFormDataIntercentro(
     } = {}
 ): FormData {
     const fd = new FormData();
-    fd.append("fecha", new Date().toISOString().split("T")[0]);
+    fd.append("fecha", fechaHoyChile());
     fd.append("centroId", "centro-1");
     fd.append("bodegaId", "b1");
     fd.append("tipoSalida", "A Otros Centros");

@@ -2,6 +2,7 @@ import { PrismaClient } from "@prisma/client";
 
 // utils
 import { leerAdministradoresSeed } from "./administradores-seed";
+import { ROLES_CATALOGO } from "./roles";
 
 const prisma = new PrismaClient();
 
@@ -24,16 +25,7 @@ if (ADMINISTRADORES.length === 0) {
 }
 
 async function main(): Promise<void> {
-    const roles = [
-        ["R01", "Administrador"],
-        ["R02", "Encargado Centro"],
-        ["R03", "Encargado Bodega"],
-        ["R06", "Operador Entrada"],
-        ["R07", "Operador Salida"],
-        ["R08", "Visualizador Global Droguería"]
-    ] as const;
-
-    for (const [id, descripcion] of roles) {
+    for (const { id, descripcion } of ROLES_CATALOGO) {
         await prisma.rol.upsert({
             where: { id },
             update: { descripcion },
@@ -258,7 +250,7 @@ async function main(): Promise<void> {
 }
 
 // Crea los administradores solo si no existen: en produccion no se sobrescriben
-// cambios hechos desde la app (centro, bodega, estado) en deploys posteriores.
+// cambios hechos desde la app (rol, centro, bodega, estado) en deploys posteriores.
 async function seedAdministradoresProduccion(): Promise<void> {
     await prisma.centro.upsert({
         where: { id: CENTRO_ADMINISTRACION.id },

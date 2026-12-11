@@ -9,7 +9,10 @@ import {
     entero,
     estado,
     fecha,
+    fechaHoraSantiago,
+    limpiarCodigo,
     normalizarLoteCaducidad,
+    normalizarTipoSalida,
     nuevaTabla,
     recortar,
     texto
@@ -17,10 +20,13 @@ import {
 import { CADUCIDAD_SIN_FECHA, LOTE_SIN_LOTE } from "../../prisma/scripts/migracion-appsheet/tipos";
 
 describe("normalizar", () => {
-    it("texto recorta espacios y convierte vacío o null en null", () => {
+    it("texto recorta espacios y convierte vacío o null literal en null", () => {
         expect(texto("  Cesfam  ")).toBe("Cesfam");
         expect(texto("   ")).toBeNull();
+        expect(texto("")).toBeNull();
         expect(texto(null)).toBeNull();
+        expect(texto("null")).toBeNull();
+        expect(texto(" NULL ")).toBeNull();
         expect(texto(123)).toBe("123");
         expect(texto("Cesfam Las Cañas")).toBe("Cesfam Las Cañas");
     });
@@ -89,6 +95,39 @@ describe("normalizar", () => {
         expect(ok.lote).toBe("L-1");
         expect(ok.fechaCaducidad).toEqual(new Date(Date.UTC(2027, 0, 31)));
         expect(ok.advertencias).toEqual([]);
+    });
+
+    it("CADUCIDAD_SIN_FECHA usa el centinela 2099-12-31", () => {
+        expect(CADUCIDAD_SIN_FECHA.toISOString().startsWith("2099-12-31")).toBe(true);
+    });
+
+    it("limpiarCodigo descarta valores basura y conserva códigos válidos", () => {
+        expect(limpiarCodigo("NO APLICA")).toBeNull();
+        expect(limpiarCodigo("no aplica")).toBeNull();
+        expect(limpiarCodigo("0000")).toBeNull();
+        expect(limpiarCodigo("1111")).toBeNull();
+        expect(limpiarCodigo("1234")).toBeNull();
+        expect(limpiarCodigo("a@cmvalparaiso.cl")).toBeNull();
+        expect(limpiarCodigo("CÓDIGO_PREDETERMINADO")).toBeNull();
+        expect(limpiarCodigo("null")).toBeNull();
+        expect(limpiarCodigo("")).toBeNull();
+        expect(limpiarCodigo(null)).toBeNull();
+        expect(limpiarCodigo("a1b2c3d4")).toBe("a1b2c3d4");
+        expect(limpiarCodigo("0012")).toBe("0012");
+    });
+
+    it("normalizarTipoSalida mapea Consumo y A Otra Bodega a los valores de la app", () => {
+        expect(normalizarTipoSalida("Consumo")).toBe("Consumo Interno");
+        expect(normalizarTipoSalida("A Otra Bodega")).toBe("A otra bodega");
+        expect(normalizarTipoSalida("Merma")).toBe("Merma");
+        expect(normalizarTipoSalida("A Otros Centros")).toBe("A Otros Centros");
+    });
+
+    it("fechaHoraSantiago convierte hora local leída como UTC al instante real en America/Santiago", () => {
+        expect(fechaHoraSantiago(new Date("2026-07-01T00:00:00Z")).toISOString()).toBe("2026-07-01T04:00:00.000Z");
+        expect(fechaHoraSantiago(new Date("2026-01-15T00:00:00Z")).toISOString()).toBe("2026-01-15T03:00:00.000Z");
+        expect(fechaHoraSantiago(new Date("2026-04-05T00:00:00Z")).toISOString()).toBe("2026-04-05T04:00:00.000Z");
+        expect(fechaHoraSantiago(new Date("2026-09-06T01:00:00Z")).toISOString()).toBe("2026-09-06T04:00:00.000Z");
     });
 
     it("claveComparable ignora mayúsculas y acentos como utf8mb4_unicode_ci", () => {

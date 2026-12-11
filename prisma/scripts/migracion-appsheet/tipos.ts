@@ -1,17 +1,19 @@
 // Tipos y constantes de la migración AppSheet -> Inventario CMV.
-// Spec: docs/superpowers/specs/2026-10-29-migracion-appsheet-design.md
+// Spec: docs/superpowers/specs/2026-12-10-migracion-appsheet-design.md
+
+// prisma
+import { ROLES_CATALOGO } from "../../roles";
 
 export const CENTRO_PRUEBA_ID = "3d3f9a13";
 export const ROL_ADMIN_ASEO_ID = "dac3497d";
 export const ROL_VISUALIZADOR_ID = "R04";
 export const ROL_ENCARGADO_CENTRO_ID = "R02";
-export const ROLES_DESTINO: readonly string[] = ["R01", "R02", "R03", "R06", "R07"];
-export const CENTRO_ADMINISTRACION_ID = "centro-administracion-das";
-export const USUARIO_TECNICO_ID = "migracion-appsheet";
-export const USUARIO_TECNICO_EMAIL = "migracion-appsheet@cmvalparaiso.cl";
+export const ROL_ENCARGADO_BODEGA_ID = "R03";
+export const ROLES_DESTINO: readonly string[] = ROLES_CATALOGO.map((rol) => rol.id);
 export const LOTE_SIN_LOTE = "SIN LOTE";
 export const CADUCIDAD_SIN_FECHA = new Date(Date.UTC(2099, 11, 31));
 export const TIPO_SALIDA_OTROS_CENTROS = "A Otros Centros";
+export const TIPO_SALIDA_OTRA_BODEGA = "A otra bodega";
 export const DOMINIO_INSTITUCIONAL = "@cmvalparaiso.cl";
 
 export const TABLAS = [
@@ -221,12 +223,17 @@ export interface OrdenSalidaDestino {
     fecha: Date;
     usuarioId: string;
     bodegaId: string;
+    bodegaDestinoId: string | null;
     tipoSalida: string;
     centroId: string;
+    centroDestinoId: string | null;
     destino: string;
     codigoSalida: string | null;
     enviarCorreo: boolean;
     correoDestino: string | null;
+    fechaEnvioCorreo: null;
+    estadoPrestamo: "RECEPCIONADO" | null;
+    codigoRecepcion: null;
 }
 
 export interface OrdenSalidaDetalleDestino {
@@ -249,14 +256,9 @@ export interface StockDestino {
     fechaCaducidad: Date;
 }
 
-export interface UsuarioExistente {
-    id: string;
-    email: string;
-}
-
 export interface ContextoMigracion {
-    usuariosDestino: UsuarioExistente[];
     ahora: Date;
+    limite: number | null;
 }
 
 export interface MigracionTransformada {
@@ -270,6 +272,4 @@ export interface MigracionTransformada {
     OrdenSalida: TablaTransformada<OrdenSalidaDestino>;
     OrdenSalidaDetalle: TablaTransformada<OrdenSalidaDetalleDestino>;
     Stock: TablaTransformada<StockDestino>;
-    // ID de usuario AppSheet -> ID de usuario en el destino
-    reasignaciones: Record<string, string>;
 }

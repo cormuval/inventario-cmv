@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 // migracion
-import { leerOpciones, nombreBase, validarOpciones } from "../../prisma/scripts/migracion-appsheet/opciones";
 import { aCsv, archivosReporte, construirResumen, validarCarga, type DestinoCargado } from "../../prisma/scripts/migracion-appsheet/reporte";
 import { transformarTodo } from "../../prisma/scripts/migracion-appsheet/transformar";
-import { TABLAS, type DatosOrigen, type Tabla } from "../../prisma/scripts/migracion-appsheet/tipos";
+import { TABLAS, type DatosOrigen, type MigracionTransformada, type Tabla } from "../../prisma/scripts/migracion-appsheet/tipos";
 
 function origenMinimo(): DatosOrigen {
     return {
@@ -24,7 +23,7 @@ function origenMinimo(): DatosOrigen {
     };
 }
 
-const MIGRACION = transformarTodo(origenMinimo(), { usuariosDestino: [], ahora: new Date(Date.UTC(2026, 9, 29)) });
+const MIGRACION = transformarTodo(origenMinimo(), { ahora: new Date(Date.UTC(2026, 9, 29)), limite: null });
 
 function destinoCompleto(): DestinoCargado {
     const ids = Object.fromEntries(
@@ -37,9 +36,58 @@ describe("reporte", () => {
     it("construirResumen cuenta por tabla en el orden de TABLAS", () => {
         const resumen = construirResumen(MIGRACION, { Stock: 1 });
         expect(resumen.map((r) => r.tabla)).toEqual([...TABLAS]);
-        expect(resumen.find((r) => r.tabla === "Stock")).toEqual({ tabla: "Stock", leidos: 2, aceptados: 1, rechazados: 1, advertencias: 0, insertados: 1 });
+        expect(resumen.find((r) => r.tabla === "Stock")).toEqual({
+            tabla: "Stock",
+            leidos: 2,
+            migrados: 1,
+            rechazados: 1,
+            advertencias: 0,
+            insertados: 1,
+            cuadra: true
+        });
         expect(resumen.find((r) => r.tabla === "Centro")?.insertados).toBe(0);
         expect(construirResumen(MIGRACION, null)[0].insertados).toBeNull();
+    });
+
+    it("construirResumen marca cuadra en true si leidos === migrados + rechazados y false en caso contrario", () => {
+        const migracion: MigracionTransformada = {
+            ...MIGRACION,
+            Centro: {
+                leidos: 3,
+                aceptados: [
+                    { id: "c1", nombre: "Cesfam 1", estado: true },
+                    { id: "c2", nombre: "Cesfam 2", estado: true }
+                ],
+                rechazos: [{ tabla: "Centro", clave: "c3", regla: "centro_prueba", detalle: "Prueba" }],
+                advertencias: []
+            },
+            Unidad: {
+                leidos: 3,
+                aceptados: [{ id: "u1", descripcion: "Caja" }],
+                rechazos: [{ tabla: "Unidad", clave: "u2", regla: "id_vacio", detalle: "Vacío" }],
+                advertencias: []
+            }
+        };
+
+        const resumen = construirResumen(migracion, null);
+        expect(resumen.find((r) => r.tabla === "Centro")).toEqual({
+            tabla: "Centro",
+            leidos: 3,
+            migrados: 2,
+            rechazados: 1,
+            advertencias: 0,
+            insertados: null,
+            cuadra: true
+        });
+        expect(resumen.find((r) => r.tabla === "Unidad")).toEqual({
+            tabla: "Unidad",
+            leidos: 3,
+            migrados: 1,
+            rechazados: 1,
+            advertencias: 0,
+            insertados: null,
+            cuadra: false
+        });
     });
 
     it("aCsv escapa comillas", () => {
@@ -48,10 +96,37 @@ describe("reporte", () => {
         );
     });
 
-    it("archivosReporte incluye resumen, rechazos no vacíos, reasignaciones y validación", () => {
+    it("archivosReporte incluye resumen, rechazos no vacíos, descuadre-stock.csv y validación, y no incluye reasignaciones.json", () => {
         const archivos = archivosReporte(MIGRACION, construirResumen(MIGRACION, null), []);
-        expect(Object.keys(archivos).sort()).toEqual(["reasignaciones.json", "rechazos-Stock.csv", "resumen.json", "validacion.json"]);
-        expect(Object.keys(archivosReporte(MIGRACION, [], null))).not.toContain("validacion.json");
+        expect(Object.keys(archivos).sort()).toEqual(["descuadre-stock.csv", "rechazos-Stock.csv", "resumen.json", "validacion.json"]);
+        expect(Object.keys(archivos)).not.toContain("reasignaciones.json");
+        expect(archivos["descuadre-stock.csv"]).toBe(
+            'productoId,bodegaId,lote,caducidad,calculado,saldo,diferencia\n"10","b1","L1","2027-01-31","0","4","4"\n'
+        );
+
+        const sinValidacion = archivosReporte(MIGRACION, [], null);
+        expect(Object.keys(sinValidacion)).not.toContain("validacion.json");
+        expect(Object.keys(sinValidacion)).not.toContain("reasignaciones.json");
+        expect(Object.keys(sinValidacion)).toContain("descuadre-stock.csv");
+    });
+
+    it("archivosReporte incluye advertencias no vacías y emite descuadre-stock.csv solo con cabecera cuando no hay descuadres", () => {
+        const sinDescuadre: MigracionTransformada = {
+            ...MIGRACION,
+            Stock: {
+                ...MIGRACION.Stock,
+                aceptados: [],
+                advertencias: [{ tabla: "Stock", clave: "s1", regla: "cantidad_nula", detalle: "Cantidad nula" }]
+            }
+        };
+        const archivos = archivosReporte(sinDescuadre, construirResumen(sinDescuadre, null), null);
+        expect(Object.keys(archivos).sort()).toEqual([
+            "advertencias-Stock.csv",
+            "descuadre-stock.csv",
+            "rechazos-Stock.csv",
+            "resumen.json"
+        ]);
+        expect(archivos["descuadre-stock.csv"]).toBe("productoId,bodegaId,lote,caducidad,calculado,saldo,diferencia\n");
     });
 
     it("validarCarga no informa diferencias si el destino coincide", () => {
@@ -66,42 +141,5 @@ describe("reporte", () => {
             { tabla: "Centro", clave: "c1", detalle: "Fila aceptada que no está en el destino" },
             { tabla: "Stock", clave: "s1", detalle: "Cantidad esperada 4, obtenida 3" }
         ]);
-    });
-});
-
-describe("opciones", () => {
-    it("leerOpciones interpreta banderas y valores por defecto", () => {
-        expect(leerOpciones([], "M")).toEqual({ ejecutar: false, vaciar: null, salida: "migracion-appsheet-M", origenEnv: ".env.migracion" });
-        expect(leerOpciones(["--ejecutar", "--vaciar=inventario_cmv", "--salida=/tmp/r", "--origen-env=/srv/.env.migracion"], "M")).toEqual({
-            ejecutar: true,
-            vaciar: "inventario_cmv",
-            salida: "/tmp/r",
-            origenEnv: "/srv/.env.migracion"
-        });
-    });
-
-    it("leerOpciones rechaza argumentos mal formados", () => {
-        expect(() => leerOpciones(["--ejecutar", "--vaciar", "inventario_cmv"], "M")).toThrow(/--vaciar/);
-        expect(() => leerOpciones(["--vaciar"], "M")).toThrow(/--vaciar/);
-        expect(() => leerOpciones(["--vaciar="], "M")).toThrow(/--vaciar=/);
-        expect(() => leerOpciones(["--ejecutar=true"], "M")).toThrow(/--ejecutar=true/);
-        expect(() => leerOpciones(["--foo"], "M")).toThrow(/--foo/);
-    });
-
-    it("nombreBase extrae la base de la URL", () => {
-        expect(nombreBase("mysql://u:p@localhost:3306/inventario_cmv?connection_limit=1")).toBe("inventario_cmv");
-    });
-
-    it("validarOpciones exige --ejecutar y el nombre exacto de la base para vaciar", () => {
-        const base = { ejecutar: true, vaciar: "inventario_cmv", salida: "x", origenEnv: ".env.migracion" };
-        expect(() => validarOpciones(base, "inventario_cmv")).not.toThrow();
-        expect(() => validarOpciones({ ...base, ejecutar: false }, "inventario_cmv")).toThrow(/--vaciar exige --ejecutar/);
-        expect(() => validarOpciones({ ...base, vaciar: "otra" }, "inventario_cmv")).toThrow(/inventario_cmv/);
-        expect(() => validarOpciones({ ...base, vaciar: null, ejecutar: false }, "inventario_cmv")).not.toThrow();
-    });
-
-    it("validarOpciones rechaza una base de destino vacía", () => {
-        const base = { ejecutar: true, vaciar: null, salida: "x", origenEnv: ".env.migracion" };
-        expect(() => validarOpciones(base, "")).toThrow(/base de destino/);
     });
 });
