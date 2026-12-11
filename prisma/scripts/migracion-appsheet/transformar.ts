@@ -107,7 +107,6 @@ export function transformarTodo(origen: DatosOrigen, contexto: ContextoMigracion
     const centros = new Set(Centro.aceptados.map((centro) => centro.id));
 
     const Bodega = transformarBodegas(origen.bodegas, centros);
-    const bodegas = new Map(Bodega.aceptados.map((bodega) => [bodega.id, bodega.centroId]));
     const bodegasPrueba = idsTexto(origen.bodegas.filter((bodega) => texto(bodega.ID_Centro) === CENTRO_PRUEBA_ID).map((bodega) => bodega.ID_Bodega));
 
     const Unidad = transformarUnidades(origen.unidades);
@@ -183,7 +182,12 @@ export function transformarTodo(origen: DatosOrigen, contexto: ContextoMigracion
         new Set(OrdenSalidaDetalle.aceptados.map((detalle) => detalle.ordenSalidaId))
     );
 
-    const Stock = transformarStock(stockConCaducidad.filas, { bodegas, bodegasPrueba, productos, ahora: contexto.ahora });
+    const Stock = transformarStock(stockConCaducidad.filas, {
+        bodegas: Bodega.aceptados,
+        bodegasPrueba,
+        productos: lineasProducto,
+        ahora: contexto.ahora
+    });
     adjuntarAdvertenciasCaducidad(Stock, stockConCaducidad.advertencias);
 
     return {

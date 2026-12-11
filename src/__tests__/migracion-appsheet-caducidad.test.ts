@@ -236,13 +236,17 @@ describe("caducidad (R5)", () => {
             ["ds2", "caducidad_sin_fecha"]
         ]);
 
-        // st2 recuperó 2027-03-31 antes de transformarStock y se fusionó con st1 (5 + 3 = 8)
+        // st2 recuperó 2027-03-31 antes de transformarStock y se consolidó con st1 (5 + 3 = 8); en empate de fecha gana st2 (mayor ID)
         expect(r.Stock.aceptados.map((s) => [s.id, s.cantidadDisponible, s.fechaCaducidad])).toEqual([
-            ["st1", 8, new Date(Date.UTC(2027, 2, 31))],
+            ["st2", 8, new Date(Date.UTC(2027, 2, 31))],
             ["st3", 1, new Date(Date.UTC(8356, 0, 1))]
         ]);
+        expect(r.Stock.rechazos.map((x) => [x.clave, x.regla])).toEqual([
+            ["st_rech", "bodega_inexistente"],
+            ["st1", "stock_consolidado"]
+        ]);
         expect(r.Stock.advertencias.map((a) => [a.clave, a.regla])).toEqual([
-            ["st2", "stock_fusionado"],
+            ["st3", "linea_incompatible"],
             ["st2", "caducidad_recuperada"],
             ["st3", "caducidad_lejana"]
         ]);
