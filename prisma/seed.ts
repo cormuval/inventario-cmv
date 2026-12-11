@@ -249,8 +249,8 @@ async function main(): Promise<void> {
     }
 }
 
-// Crea los administradores si no existen y garantiza rol R01 y estado activo
-// sin sobrescribir centro ni bodega de usuarios migrados o editados en la app.
+// Crea los administradores solo si no existen: en produccion no se sobrescriben
+// cambios hechos desde la app (rol, centro, bodega, estado) en deploys posteriores.
 async function seedAdministradoresProduccion(): Promise<void> {
     await prisma.centro.upsert({
         where: { id: CENTRO_ADMINISTRACION.id },
@@ -261,7 +261,7 @@ async function seedAdministradoresProduccion(): Promise<void> {
     for (const administrador of ADMINISTRADORES) {
         await prisma.usuario.upsert({
             where: { email: administrador.email },
-            update: { rolId: "R01", estado: true },
+            update: {},
             create: {
                 id: administrador.id,
                 nombre: administrador.nombre,

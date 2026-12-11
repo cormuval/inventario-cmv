@@ -2,24 +2,26 @@
 // Spec: docs/superpowers/specs/2026-12-10-migracion-appsheet-design.md
 //
 // Uso:
-//   npm run migracion:appsheet -- [--ejecutar --base=<base_destino>] [--vaciar=<base_destino>] [--limite=<n>] [--salida=<dir>] [--origen-env=<ruta>]
+//   npm run migracion:appsheet -- [--ejecutar --base=<base_destino>] [--vaciar=<base_destino> [--forzar]] [--limite=<n>] [--salida=<dir>] [--origen-env=<ruta>]
 //
 // - Origen: ORIGEN_DATABASE_URL desde .env.migracion (o --origen-env). Usuario de solo lectura.
 // - Destino: DESTINO_DATABASE_URL, o DATABASE_URL de .env.
 // - Sin --ejecutar solo simula: lee, transforma y escribe el reporte, sin tocar el destino.
 // - --ejecutar exige confirmar la base de destino con --base=<base_destino>.
 // - --vaciar=<base> borra los datos migrables del destino (conserva Rol) antes de cargar;
-//   exige --ejecutar y repetir el nombre de la base.
+//   exige --ejecutar y repetir el nombre de la base. Si existen filas en pedido, pedidoDetalle,
+//   pedidoPlantillaAseo o log, aborta salvo que se indique --forzar.
+// - --forzar permite ejecutar --vaciar aunque existan datos propios en el destino (solo base nueva o de ensayo).
 // - --limite=<n> migra solo n órdenes de entrada y n de salida (con sus detalles); maestros y stock completos.
 // - Antes de vaciar o insertar asegura el catálogo de roles (R01–R08); al finalizar --ejecutar
-//   ajusta AUTO_INCREMENT de Producto y ejecuta prisma/seed.ts con SEED_DEMO=false.
+//   ajusta AUTO_INCREMENT de Producto, valida la carga, escribe el reporte y ejecuta prisma/seed.ts con SEED_DEMO=false.
 // - Vaciado y carga no son una transacción: si una corrida falla, se recupera con --vaciar y re-ejecución.
 // - Re-ejecutar no duplica: se inserta por clave primaria original (skipDuplicates).
 
 // lib
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { loadEnvFile } from "node:process";
 import { fileURLToPath } from "node:url";
 import { PrismaClient, type Prisma } from "@prisma/client";
@@ -34,6 +36,7 @@ import { transformarTodo } from "./transformar";
 import { type DatosOrigen, type MigracionTransformada, type Tabla } from "./tipos";
 
 const LOTE = 1000;
+const RAIZ_REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
 const CONSULTAS: Record<keyof DatosOrigen, string> = {
     centros: "SELECT ID_Centro, Nombre, CAST(Estado AS SIGNED) AS Estado FROM Centro ORDER BY ID_Centro",
@@ -95,8 +98,38 @@ export async function asegurarRoles(destino: DestinoRoles): Promise<void> {
     }
 }
 
+export interface ConteosPropiosDestino {
+    pedido: number;
+    pedidoDetalle: number;
+    pedidoPlantillaAseo: number;
+    log: number;
+}
+
+export interface ResultadoSeed {
+    ok: boolean;
+    error: string | null;
+}
+
+export function motivoParaNoVaciar(conteos: ConteosPropiosDestino, forzar: boolean): string | null {
+    if (forzar) return null;
+    const noVacios = (Object.entries(conteos) as [keyof ConteosPropiosDestino, number][]).filter(([, total]) => total > 0);
+    if (noVacios.length === 0) return null;
+    const detalle = noVacios.map(([tabla, total]) => `${tabla}=${total}`).join(", ");
+    return `Abortado --vaciar: la base destino contiene datos propios (${detalle}). --vaciar es solo para una base nueva o de ensayo; pasa --forzar si confirmas borrarlos.`;
+}
+
 // Borra todos los datos migrables en orden de dependencias (conserva Rol).
-async function vaciarDestino(destino: PrismaClient): Promise<void> {
+async function vaciarDestino(destino: PrismaClient, forzar: boolean): Promise<void> {
+    const [pedido, pedidoDetalle, pedidoPlantillaAseo, log] = await Promise.all([
+        destino.pedido.count(),
+        destino.pedidoDetalle.count(),
+        destino.pedidoPlantillaAseo.count(),
+        destino.log.count()
+    ]);
+    const motivo = motivoParaNoVaciar({ pedido, pedidoDetalle, pedidoPlantillaAseo, log }, forzar);
+    if (motivo !== null) {
+        throw new Error(motivo);
+    }
     await destino.$transaction([
         destino.pedidoDetalle.deleteMany(),
         destino.pedido.deleteMany(),
@@ -151,6 +184,7 @@ async function ajustarAutoIncrementProducto(destino: PrismaClient): Promise<void
 
 function ejecutarSeedAdministradores(urlDestino: string): void {
     const resultado = spawnSync("npx", ["tsx", "prisma/seed.ts"], {
+        cwd: RAIZ_REPO,
         env: { ...process.env, DATABASE_URL: urlDestino, SEED_DEMO: "false" },
         stdio: "inherit"
     });
@@ -225,17 +259,25 @@ async function main(): Promise<void> {
         let diferencias: Diferencia[] | null = null;
         if (destino !== null) {
             await asegurarRoles(destino);
-            if (opciones.vaciar !== null) await vaciarDestino(destino);
+            if (opciones.vaciar !== null) await vaciarDestino(destino, opciones.forzar);
             insertados = await insertar(destino, migracion);
             await ajustarAutoIncrementProducto(destino);
-            ejecutarSeedAdministradores(urlDestino);
             diferencias = validarCarga(migracion, await leerDestino(destino));
         }
 
         const resumen = construirResumen(migracion, insertados);
         escribirReporte(opciones.salida, archivosReporte(migracion, resumen, diferencias));
 
+        let resultadoSeed: ResultadoSeed | null = null;
         if (destino !== null) {
+            try {
+                ejecutarSeedAdministradores(urlDestino);
+                resultadoSeed = { ok: true, error: null };
+            } catch (error: unknown) {
+                resultadoSeed = { ok: false, error: error instanceof Error ? error.message : String(error) };
+            }
+            escribirReporte(opciones.salida, { "seed.json": JSON.stringify(resultadoSeed, null, 4) + "\n" });
+
             await destino.log.create({
                 data: {
                     accion: "migracion",
@@ -245,7 +287,9 @@ async function main(): Promise<void> {
                             resumen,
                             diferencias: diferencias?.length ?? 0,
                             vaciar: opciones.vaciar !== null,
-                            limite: opciones.limite
+                            forzar: opciones.forzar,
+                            limite: opciones.limite,
+                            seed: resultadoSeed
                         })
                     ) as Prisma.InputJsonValue
                 }
@@ -254,6 +298,14 @@ async function main(): Promise<void> {
 
         console.table(resumen);
         console.log(`Reporte: ${opciones.salida}`);
+        if (resultadoSeed !== null) {
+            if (resultadoSeed.ok) {
+                console.log("Seed de administradores: OK");
+            } else {
+                console.error(`Seed de administradores falló: ${resultadoSeed.error}`);
+                process.exitCode = 1;
+            }
+        }
 
         const descuadradas = resumen.filter((fila) => !fila.cuadra);
         if (descuadradas.length > 0) {

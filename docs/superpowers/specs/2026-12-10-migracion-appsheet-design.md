@@ -4,7 +4,7 @@ Fecha: 2026-12-10 · Estado: aprobado por Renzo (pendiente revisión del documen
 
 ## Objetivo
 
-Migrar los datos del sistema actual (base MySQL `inventario`, heredada de AppSheet, en vps-das) a la nueva app Next.js (base `inventario_cmv`, server-das), ensayando primero en una base `inventario_cmv_ensayo` que la app de producción usará temporalmente para validar cómo quedarán los datos.
+Migrar los datos del sistema actual (base MySQL `inventario`, heredada de AppSheet, en el servidor de origen) a la nueva app Next.js (base `inventario_cmv`, servidor de la app), ensayando primero en una base `inventario_cmv_ensayo` que la app de producción usará temporalmente para validar cómo quedarán los datos.
 
 La base de origen es **solo lectura**: la migración nunca escribe en ella.
 
@@ -54,11 +54,11 @@ Los nombres de columna del origen coinciden con los `@map` del modelo Prisma; sa
 | R12 | Correos | `Enviar_Correo` se copia (`'1'` → true, resto false); `fechaEnvioCorreo` NULL. La app solo envía al crear préstamos, así que no hay reenvíos. |
 | R13 | Sin equivalente | No se migran `Reporte` ni la vista `vw_stock_consumo_mensual` (sin uso externo). `Encargados_Bodegas` queda vacía. Productos con descripción repetida se migran tal cual. |
 
-## Ensayo en server-das
+## Ensayo en el servidor de la app
 
-1. Crear `inventario_cmv_ensayo` en server-das (autorizado por Renzo) con el usuario de la app con permisos sobre ella.
+1. Crear `inventario_cmv_ensayo` en el servidor de la app (autorizado por Renzo) con el usuario de la app con permisos sobre ella.
 2. Apuntar el secret de despliegue `ENV_PRODUCTION` a la base de ensayo y redesplegar: el pipeline aplica `prisma migrate deploy` sobre ella. La base `inventario_cmv` actual (datos de prueba) queda intacta.
-3. Correr la migración en server-das: simulación → `--limite=3` → carga completa → re-ejecución (debe insertar 0).
+3. Correr la migración en el servidor de la app: simulación → `--limite=3` → carga completa → re-ejecución (debe insertar 0). La primera carga siempre usa `--vaciar`.
 4. Revisar en https://inventario.cmvalparaiso.cl: stock por bodega, préstamos, caducados, reportes, alcance por rol.
 5. Repetir con `--vaciar` tras cada ajuste de reglas.
 

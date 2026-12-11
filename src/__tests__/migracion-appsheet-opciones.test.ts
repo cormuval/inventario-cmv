@@ -10,6 +10,7 @@ describe("opciones", () => {
         expect(leerOpciones([], "m")).toEqual({
             ejecutar: false,
             vaciar: null,
+            forzar: false,
             base: null,
             limite: null,
             salida: "migracion-appsheet-m",
@@ -21,6 +22,7 @@ describe("opciones", () => {
                     "--ejecutar",
                     "--base=inventario_cmv_ensayo",
                     "--vaciar=inventario_cmv_ensayo",
+                    "--forzar",
                     "--limite=3",
                     "--salida=/tmp/r",
                     "--origen-env=/srv/.env.migracion"
@@ -30,6 +32,7 @@ describe("opciones", () => {
         ).toEqual({
             ejecutar: true,
             vaciar: "inventario_cmv_ensayo",
+            forzar: true,
             base: "inventario_cmv_ensayo",
             limite: 3,
             salida: "/tmp/r",
@@ -53,6 +56,7 @@ describe("opciones", () => {
         expect(() => leerOpciones(["--base"], "m")).toThrow(/--base/);
         expect(() => leerOpciones(["--base="], "m")).toThrow(/--base=/);
         expect(() => leerOpciones(["--ejecutar=true"], "m")).toThrow(/--ejecutar=true/);
+        expect(() => leerOpciones(["--forzar=true"], "m")).toThrow(/--forzar=true/);
         expect(() => leerOpciones(["--foo"], "m")).toThrow(/--foo/);
     });
 

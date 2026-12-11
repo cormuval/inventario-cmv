@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Llevar el script existente `prisma/scripts/migracion-appsheet/` (PR #19) a las reglas R1–R13 del nuevo spec y ensayar la migración en `inventario_cmv_ensayo` en server-das.
+**Goal:** Llevar el script existente `prisma/scripts/migracion-appsheet/` (PR #19) a las reglas R1–R13 del nuevo spec y ensayar la migración en `inventario_cmv_ensayo` en el servidor de la app.
 
-**Architecture:** Se conserva la estructura actual (reglas puras por tema + `transformar.ts` + `migrar.ts` con conexiones de origen y destino, `createMany({ skipDuplicates })` con IDs originales). Cada tarea cambia un tema de reglas con TDD; la penúltima ajusta el orquestador y la última es operativa (ensayo en server-das).
+**Architecture:** Se conserva la estructura actual (reglas puras por tema + `transformar.ts` + `migrar.ts` con conexiones de origen y destino, `createMany({ skipDuplicates })` con IDs originales). Cada tarea cambia un tema de reglas con TDD; la penúltima ajusta el orquestador y la última es operativa (ensayo en el servidor de la app).
 
 **Tech Stack:** TypeScript strict, Prisma 6.19, MySQL 8.4, Vitest, tsx.
 
@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- La base de origen `inventario` (vps-das) es solo lectura; el script nunca escribe en ella.
+- La base de origen `inventario` (servidor de origen) es solo lectura; el script nunca escribe en ella.
 - Por defecto el script **simula**. Escribir exige `--ejecutar --base=<nombre>` con `<nombre>` igual a la base de `DESTINO_DATABASE_URL`; `--vaciar=<nombre>` exige además `--ejecutar` y el mismo nombre.
 - Criterio de cuadratura en todas las tablas: **leídos = migrados + rechazados** (los lotes consolidados cuentan como rechazo `stock_consolidado`).
 - Centinela de caducidad: `2099-12-31` (UTC), igual en entradas, salidas y stock.
@@ -210,13 +210,13 @@
 - [ ] **Step 6:** `npx tsc --noEmit && npm test` → verde.
 - [ ] **Step 7:** Commit `feat(migracion): orquestador con límite, vaciado completo y seed al final`.
 
-### Task 9: Ensayo en server-das (operativa, sesión principal con Renzo)
+### Task 9: Ensayo en el servidor de la app (operativa, sesión principal con Renzo)
 
-Sin código. Cada paso con escritura en server-das o GitHub se anuncia antes de ejecutarlo (autorizado por Renzo el 2026-12-10).
+Sin código. Cada paso con escritura en el servidor de la app o GitHub se anuncia antes de ejecutarlo (autorizado por Renzo el 2026-12-10).
 
 - [ ] **Step 1:** PR de la rama `migracion-appsheet` contra `main`; CI verde; Renzo acepta (deploy normal).
-- [ ] **Step 2:** En server-das crear la base `inventario_cmv_ensayo` y otorgar al usuario de la app los mismos permisos que tiene sobre `inventario_cmv`. Las credenciales de administrador las usa el propio servidor; no se imprimen.
+- [ ] **Step 2:** En el servidor de la app crear la base `inventario_cmv_ensayo` y otorgar al usuario de la app los mismos permisos que tiene sobre `inventario_cmv`. Las credenciales de administrador las usa el propio servidor; no se imprimen.
 - [ ] **Step 3:** Actualizar el secret `ENV_PRODUCTION` (environment `produccion`) cambiando solo el nombre de base en `DATABASE_URL` a `inventario_cmv_ensayo`; redesplegar (`workflow_dispatch` de `deploy.yml`) → `prisma migrate deploy` aplica el esquema.
-- [ ] **Step 4:** En server-das, desde el directorio de la app, correr la secuencia: simular → `--limite=3` → completo → re-ejecución. Origen por Tailscale/LAN hacia vps-das con el usuario de solo lectura. Reportes en un directorio fuera del repo; revisar `resumen.json` (todo `cuadra: true`).
+- [ ] **Step 4:** En el servidor de la app, desde el directorio de la app, correr la secuencia: simular → `--limite=3` → completo → re-ejecución. Origen en el servidor de origen con el usuario de solo lectura. Reportes en un directorio fuera del repo; revisar `resumen.json` (todo `cuadra: true`).
 - [ ] **Step 5:** Revisión en https://inventario.cmvalparaiso.cl con Renzo: stock por bodega, préstamos (ninguno en tránsito), caducados, reportes, alcance por rol (R02 de Esperanza solo ve su centro).
 - [ ] **Step 6:** Entregar a Renzo el `descuadre-stock.csv` y los rechazos por tabla (conteos en el chat; detalle solo en el servidor). Borrar reportes al cerrar el ensayo.

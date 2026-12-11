@@ -3,6 +3,7 @@
 export interface Opciones {
     ejecutar: boolean;
     vaciar: string | null;
+    forzar: boolean;
     base: string | null;
     limite: number | null;
     salida: string;
@@ -26,17 +27,22 @@ function parsearLimite(valor: string | undefined): number | null {
 // Cualquier argumento mal formado aborta: un error de tipeo no debe cargar sin vaciar ni vaciar sin avisar.
 export function leerOpciones(args: string[], marca: string): Opciones {
     let ejecutar = false;
+    let forzar = false;
     const valores = new Map<string, string>();
     for (const arg of args) {
         if (arg === "--ejecutar") {
             ejecutar = true;
             continue;
         }
+        if (arg === "--forzar") {
+            forzar = true;
+            continue;
+        }
         const nombre = CON_VALOR.find((n) => arg.startsWith(`--${n}=`));
         const valor = nombre === undefined ? "" : arg.slice(nombre.length + 3);
         if (nombre === undefined || valor === "") {
             throw new Error(
-                `Argumento no válido: "${arg}". Se admite --ejecutar, --base=<base>, --vaciar=<base>, --limite=<n>, --salida=<ruta> y --origen-env=<ruta>`
+                `Argumento no válido: "${arg}". Se admite --ejecutar, --base=<base>, --vaciar=<base>, --forzar, --limite=<n>, --salida=<ruta> y --origen-env=<ruta>`
             );
         }
         valores.set(nombre, valor);
@@ -44,6 +50,7 @@ export function leerOpciones(args: string[], marca: string): Opciones {
     return {
         ejecutar,
         vaciar: valores.get("vaciar") ?? null,
+        forzar,
         base: valores.get("base") ?? null,
         limite: parsearLimite(valores.get("limite")),
         salida: valores.get("salida") ?? `migracion-appsheet-${marca}`,
