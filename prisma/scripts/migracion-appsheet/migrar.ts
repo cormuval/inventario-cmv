@@ -124,7 +124,8 @@ async function vaciarDestino(destino: PrismaClient, forzar: boolean): Promise<vo
         destino.pedido.count(),
         destino.pedidoDetalle.count(),
         destino.pedidoPlantillaAseo.count(),
-        destino.log.count()
+        // Los registros de la propia migración no cuentan: permiten repetir el ensayo.
+        destino.log.count({ where: { NOT: { accion: "migracion", entidad: "AppSheet" } } })
     ]);
     const motivo = motivoParaNoVaciar({ pedido, pedidoDetalle, pedidoPlantillaAseo, log }, forzar);
     if (motivo !== null) {
