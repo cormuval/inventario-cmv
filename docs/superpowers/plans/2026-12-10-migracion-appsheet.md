@@ -15,7 +15,7 @@
 - La base de origen `inventario` (vps-das) es solo lectura; el script nunca escribe en ella.
 - Por defecto el script **simula**. Escribir exige `--ejecutar --base=<nombre>` con `<nombre>` igual a la base de `DESTINO_DATABASE_URL`; `--vaciar=<nombre>` exige además `--ejecutar` y el mismo nombre.
 - Criterio de cuadratura en todas las tablas: **leídos = migrados + rechazados** (los lotes consolidados cuentan como rechazo `stock_consolidado`).
-- Centinela de caducidad: `9999-12-31` (UTC), igual en entradas, salidas y stock.
+- Centinela de caducidad: `2099-12-31` (UTC), igual en entradas, salidas y stock.
 - Fechas `DATE` se copian tal cual; `DATETIME` se interpretan en `America/Santiago`.
 - Reportes fuera del repo (`migracion-appsheet-*/` ya está en `.gitignore`); contienen datos de personas.
 - Repo público: sin IPs, URLs de conexión, credenciales ni datos personales en código, tests o commits.
@@ -67,11 +67,11 @@
   - `limpiarCodigo` → `null` para `"NO APLICA"`, `"no aplica"`, `"0000"`, `"1111"`, `"1234"`, `"a@cmvalparaiso.cl"`, `"CÓDIGO_PREDETERMINADO"`; `"a1b2c3d4"` → `"a1b2c3d4"`; `"0012"` → `"0012"`.
   - `normalizarTipoSalida("Consumo") === "Consumo Interno"`; `("A Otra Bodega") === "A otra bodega"`; `("Merma") === "Merma"`; `("A Otros Centros") === "A Otros Centros"`.
   - `fechaHoraSantiago(new Date("2026-07-01T00:00:00Z")).toISOString() === "2026-07-01T04:00:00.000Z"`; con `2026-01-15T00:00:00Z` → `"2026-01-15T03:00:00.000Z"` (horario de verano).
-  - `CADUCIDAD_SIN_FECHA.toISOString().startsWith("9999-12-31")`.
+  - `CADUCIDAD_SIN_FECHA.toISOString().startsWith("2099-12-31")`.
 - [ ] **Step 2:** Run → FAIL.
 - [ ] **Step 3:** Implementar. `fechaHoraSantiago` toma los componentes UTC de la fecha leída (MySQL entrega la hora local como si fuera UTC) y devuelve el instante real en `America/Santiago` usando `Intl.DateTimeFormat` para obtener el offset (sin dependencias nuevas).
 - [ ] **Step 4:** Run → PASS (ajustar tests existentes que esperaban 2099).
-- [ ] **Step 5:** Commit `feat(migracion): limpieza de códigos, tipos de salida y centinela 9999-12-31`.
+- [ ] **Step 5:** Commit `feat(migracion): limpieza de códigos, tipos de salida y centinela 2099-12-31`.
 
 ### Task 3: Usuarios (R1, R2, R3, R4)
 
@@ -134,8 +134,8 @@
 
 - [ ] **Step 1: Tests que fallan**
   - Índice con `claveLote(1,"b1","L1") → 2027-03-31`: valor `1969-12-29` y lote `"l1 "` → `2027-03-31`, `caducidad_recuperada`.
-  - Valor `null` sin coincidencia → `9999-12-31`, `caducidad_sin_fecha`.
-  - Valor `1999-05-01` (año < 2000) sin coincidencia → `9999-12-31`, `caducidad_sin_fecha`.
+  - Valor `null` sin coincidencia → `2099-12-31`, `caducidad_sin_fecha`.
+  - Valor `1999-05-01` (año < 2000) sin coincidencia → `2099-12-31`, `caducidad_sin_fecha`.
   - Valor `8356-01-01` → se conserva, `caducidad_lejana` (no lanza).
   - Valor `2026-05-01` → sin cambios, `advertencia: null`.
 - [ ] **Step 2:** Run → FAIL.

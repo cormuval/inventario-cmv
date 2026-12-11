@@ -44,7 +44,7 @@ Los nombres de columna del origen coinciden con los `@map` del modelo Prisma; sa
 | R2 | Centro Prueba | No se migra el centro, ni sus bodegas, usuarios, órdenes ni stock. |
 | R3 | Usuarios | Correo duplicado: se migra solo el registro con movimientos. Correos fuera de `@cmvalparaiso.cl`: no se migran. |
 | R4 | Referencias rotas | Se rechaza toda fila que apunte a usuario o bodega inexistente (orden o stock) y todo detalle cuya orden no exista. Sin registros «Legado». |
-| R5 | Caducidad | Si es nula o anterior a 2000: se recupera desde Stock/Entradas por producto + bodega + lote; si no hay, se usa `9999-12-31` (sin vencimiento), igual en entradas, salidas y stock. Años > 2040: se copian con advertencia. |
+| R5 | Caducidad | Si es nula o anterior a 2000: se recupera desde Stock/Entradas por producto + bodega + lote; si no hay, se usa `2099-12-31` (sin vencimiento; mismo valor que `FECHA_SIN_CADUCIDAD` de la app), igual en entradas, salidas y stock. Años > 2040: se copian con advertencia. |
 | R6 | Tipo de salida | `Consumo` → `Consumo Interno`; `A Otra Bodega` → `A otra bodega` (valores que usa la app). |
 | R7 | Salidas «A Otros Centros» | centro origen = centro de la bodega; centro destino = `ID_Centro` del origen; bodega destino deducida por nombre. «A Otra Bodega»: destino en el mismo centro. |
 | R8 | Traspasos históricos | `estadoPrestamo = RECEPCIONADO` en las salidas «A Otros Centros» (las únicas que la app trata como préstamo); ninguna en tránsito. «A otra bodega» queda con `estadoPrestamo` NULL, como en la app. Campos de recepción y `codigoRecepcion` en NULL. |
