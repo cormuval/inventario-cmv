@@ -5,6 +5,7 @@ import { authConfig } from "@/auth.config";
 import { MOTIVO_RECHAZO, RUTA_LOGIN } from "@/config/auth";
 
 // lib
+import { crearSesionPersistente } from "@/modules/auth/lib/sesion-persistente";
 import { prisma } from "@/shared/lib/prisma";
 
 // utils
@@ -76,11 +77,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                     apPaterno: true,
                     rolId: true,
                     centroId: true,
-                    bodegaId: true
+                    bodegaId: true,
+                    estado: true
                 }
             });
 
-            if (!funcionario) {
+            if (!funcionario || !funcionario.estado) {
                 return token;
             }
 
@@ -92,6 +94,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             token.centroId = funcionario.centroId;
             token.bodegaId = funcionario.bodegaId;
 
+            if (user && !token.sesionId) {
+                const sesion = await crearSesionPersistente(funcionario.id);
+                token.sesionId = sesion.id;
+            }
+
             return token;
         },
         session({ session, token }) {
@@ -102,6 +109,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             session.user.centroId = token.centroId ?? "";
             session.user.bodegaId = token.bodegaId ?? null;
             session.user.email = token.email ?? session.user.email;
+            session.sesionId = token.sesionId;
 
             return session;
         }

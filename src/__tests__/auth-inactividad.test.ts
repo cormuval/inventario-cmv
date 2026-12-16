@@ -1,0 +1,222 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { authMock, nextAuthOptions, persistentMocks, prismaMock } = vi.hoisted(() => ({
+    authMock: vi.fn(),
+    nextAuthOptions: { value: undefined as Record<string, unknown> | undefined },
+    persistentMocks: {
+        crearSesionPersistente: vi.fn(),
+        validarYRenovarSesion: vi.fn()
+    },
+    prismaMock: {
+        usuario: { findUnique: vi.fn() }
+    }
+}));
+
+vi.mock("next-auth", () => ({
+    default: (options: Record<string, unknown>) => {
+        nextAuthOptions.value = options;
+        return {
+            handlers: {},
+            auth: authMock,
+            signIn: vi.fn(),
+            signOut: vi.fn()
+        };
+    }
+}));
+
+vi.mock("@/shared/lib/prisma", () => ({ prisma: prismaMock }));
+vi.mock("@/modules/auth/lib/sesion-persistente", () => persistentMocks);
+
+import "@/auth";
+import { obtenerContextoSesion, requireSessionUser } from "@/shared/lib/auth";
+
+interface AuthCallbacks {
+    jwt: (argumentos: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    session: (argumentos: Record<string, unknown>) => Record<string, unknown>;
+}
+
+interface UsuarioMock {
+    id: string;
+    nombre: string;
+    apPaterno: string | null;
+    email: string;
+    rolId: string;
+    centroId: string;
+    bodegaId: string | null;
+    estado: boolean;
+}
+
+const AHORA = new Date("2026-12-16T12:00:00.000Z");
+const usuarioActivo: UsuarioMock = {
+    id: "usuario-1",
+    nombre: "Ana",
+    apPaterno: "Pérez",
+    email: "ana@cmvalparaiso.cl",
+    rolId: "R01",
+    centroId: "centro-1",
+    bodegaId: null,
+    estado: true
+};
+const sesionPersistente = {
+    id: "sesion-1",
+    usuarioId: usuarioActivo.id,
+    ultimaActividad: AHORA,
+    expiraEn: new Date("2026-12-16T20:00:00.000Z")
+};
+
+function callbacks(): AuthCallbacks {
+    return nextAuthOptions.value?.callbacks as AuthCallbacks;
+}
+
+function usuarioParaJwt(overrides: Partial<UsuarioMock> = {}): UsuarioMock {
+    return { ...usuarioActivo, ...overrides };
+}
+
+describe("integración de inactividad con Auth.js", () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        prismaMock.usuario.findUnique.mockResolvedValue(usuarioActivo);
+        persistentMocks.crearSesionPersistente.mockResolvedValue(sesionPersistente);
+        persistentMocks.validarYRenovarSesion.mockResolvedValue(sesionPersistente);
+    });
+
+    it("crea una sesión persistente inicial y copia su id al JWT", async () => {
+        const token = await callbacks().jwt({
+            token: { email: usuarioActivo.email },
+            user: { email: usuarioActivo.email },
+            trigger: "signIn"
+        });
+
+        expect(persistentMocks.crearSesionPersistente).toHaveBeenCalledWith(usuarioActivo.id);
+        expect(token).toMatchObject({ idUser: usuarioActivo.id, sesionId: sesionPersistente.id });
+    });
+
+    it("reutiliza el id persistente al actualizar el JWT sin duplicar la sesión", async () => {
+        const token = await callbacks().jwt({
+            token: { email: usuarioActivo.email, sesionId: sesionPersistente.id },
+            user: { email: usuarioActivo.email },
+            trigger: "update"
+        });
+
+        expect(persistentMocks.crearSesionPersistente).not.toHaveBeenCalled();
+        expect(token.sesionId).toBe(sesionPersistente.id);
+    });
+
+    it("no crea sesión si la cuenta quedó inactiva antes del callback JWT", async () => {
+        prismaMock.usuario.findUnique.mockResolvedValue(usuarioParaJwt({ estado: false }));
+
+        await callbacks().jwt({
+            token: { email: usuarioActivo.email },
+            user: { email: usuarioActivo.email },
+            trigger: "signIn"
+        });
+
+        expect(persistentMocks.crearSesionPersistente).not.toHaveBeenCalled();
+    });
+
+    it("expone sesionId en la sesión para uso interno del servidor", () => {
+        const session = {
+            user: {},
+            sesionId: undefined
+        };
+
+        const resultado = callbacks().session({
+            session,
+            token: {
+                idUser: usuarioActivo.id,
+                email: usuarioActivo.email,
+                nombre: usuarioActivo.nombre,
+                apPaterno: usuarioActivo.apPaterno,
+                rol: usuarioActivo.rolId,
+                centroId: usuarioActivo.centroId,
+                bodegaId: usuarioActivo.bodegaId,
+                sesionId: sesionPersistente.id
+            }
+        }) as typeof session;
+
+        expect(resultado.sesionId).toBe(sesionPersistente.id);
+    });
+
+    it("devuelve contexto activo y renueva la sesión por defecto", async () => {
+        authMock.mockResolvedValue({
+            user: { id: usuarioActivo.id, email: usuarioActivo.email },
+            sesionId: sesionPersistente.id
+        });
+
+        await expect(obtenerContextoSesion()).resolves.toEqual({
+            user: {
+                id: usuarioActivo.id,
+                nombre: usuarioActivo.nombre,
+                apPaterno: usuarioActivo.apPaterno,
+                email: usuarioActivo.email,
+                rol: usuarioActivo.rolId,
+                centroId: usuarioActivo.centroId,
+                bodegaId: usuarioActivo.bodegaId
+            },
+            session: sesionPersistente
+        });
+        expect(persistentMocks.validarYRenovarSesion).toHaveBeenCalledWith(
+            sesionPersistente.id,
+            usuarioActivo.id,
+            { renovar: true }
+        );
+    });
+
+    it("pasa renovar false al servicio sin extender la actividad", async () => {
+        authMock.mockResolvedValue({
+            user: { id: usuarioActivo.id, email: usuarioActivo.email },
+            sesionId: sesionPersistente.id
+        });
+
+        await obtenerContextoSesion({ renovar: false });
+
+        expect(persistentMocks.validarYRenovarSesion).toHaveBeenCalledWith(
+            sesionPersistente.id,
+            usuarioActivo.id,
+            { renovar: false }
+        );
+    });
+
+    it.each([
+        ["sin sesionId", { user: { id: usuarioActivo.id, email: usuarioActivo.email } }],
+        ["id de sesión legado", { user: { id: usuarioActivo.id, email: usuarioActivo.email }, sesionId: undefined }],
+        ["usuario dueño distinto", { user: { id: "otro-usuario", email: usuarioActivo.email }, sesionId: sesionPersistente.id }]
+    ])("rechaza contexto %s", async (_caso, sesion) => {
+        authMock.mockResolvedValue(sesion);
+
+        await expect(obtenerContextoSesion()).resolves.toBeNull();
+        expect(persistentMocks.validarYRenovarSesion).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["revocada", null],
+        ["expirada", null]
+    ])("rechaza contexto cuando la sesión está %s", async (_caso, estado) => {
+        authMock.mockResolvedValue({
+            user: { id: usuarioActivo.id, email: usuarioActivo.email },
+            sesionId: sesionPersistente.id
+        });
+        persistentMocks.validarYRenovarSesion.mockResolvedValue(estado);
+
+        await expect(obtenerContextoSesion()).resolves.toBeNull();
+    });
+
+    it("rechaza un usuario institucional desactivado antes de renovar", async () => {
+        authMock.mockResolvedValue({
+            user: { id: usuarioActivo.id, email: usuarioActivo.email },
+            sesionId: sesionPersistente.id
+        });
+        prismaMock.usuario.findUnique.mockResolvedValue(usuarioParaJwt({ estado: false }));
+
+        await expect(obtenerContextoSesion()).resolves.toBeNull();
+        expect(persistentMocks.validarYRenovarSesion).not.toHaveBeenCalled();
+    });
+
+    it("mantiene el error español establecido al exigir una sesión inválida", async () => {
+        authMock.mockResolvedValue(null);
+
+        await expect(requireSessionUser()).rejects.toThrow(
+            "Sesion no valida. Vuelve a iniciar sesion con tu cuenta institucional."
+        );
+    });
+});
