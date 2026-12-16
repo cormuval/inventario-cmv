@@ -30,6 +30,18 @@ export const RUTAS_PUBLICAS = [RUTA_LOGIN] as const;
 /** Duracion maxima de la sesion, en segundos (8 horas). */
 export const DURACION_SESION_SEGUNDOS = 60 * 60 * 8;
 
+/** Tiempo de inactividad significativa permitido antes de cerrar la sesión. */
+export const INACTIVIDAD_SESION_SEGUNDOS = 1_800;
+
+/** Tiempo restante a partir del cual se muestra el aviso de inactividad. */
+export const AVISO_INACTIVIDAD_SEGUNDOS = 300;
+
+/** Tiempo restante a partir del cual el aviso de inactividad es urgente. */
+export const AVISO_URGENTE_SEGUNDOS = 60;
+
+/** Intervalo mínimo entre renovaciones persistentes de actividad. */
+export const INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS = 60;
+
 /** Motivos por los que se rechaza un inicio de sesion. */
 export const MOTIVO_RECHAZO = {
     DOMINIO: "dominio_no_autorizado",
