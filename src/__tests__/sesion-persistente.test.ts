@@ -223,24 +223,33 @@ describe("sesiones persistentes individuales", () => {
         expect(prisma.sesionUsuario.findUnique).toHaveBeenCalledWith({ where: { id: SESION_ID } });
     });
 
-    it("impide dos renovaciones concurrentes con la misma actividad antigua", async () => {
+    it("maneja dos solicitudes simultáneas con la misma actividad antigua mediante la guarda atómica", async () => {
         const actividadAntigua = new Date(AHORA.getTime() - 2 * 60_000);
         const inicial = crearSesionMock({ ultimaActividad: actividadAntigua });
         const findUnique = vi.fn().mockResolvedValue(inicial);
-        const updateMany = vi.fn()
-            .mockResolvedValueOnce({ count: 1 })
-            .mockResolvedValueOnce({ count: 0 });
+        let actualizada = false;
+        const updateMany = vi.fn().mockImplementation(async () => {
+            if (actualizada) {
+                return { count: 0 };
+            }
+
+            actualizada = true;
+            return { count: 1 };
+        });
         simularTransaccion({ sesionUsuario: { findUnique, updateMany } });
         vi.mocked(prisma.sesionUsuario.findUnique).mockResolvedValue(
             crearSesionMock({ ultimaActividad: AHORA }) as never
         );
 
-        await expect(validarYRenovarSesion(SESION_ID, USUARIO_ID, { ahora: AHORA })).resolves.toMatchObject({
-            ultimaActividad: AHORA
-        });
-        await expect(validarYRenovarSesion(SESION_ID, USUARIO_ID, { ahora: AHORA })).resolves.toMatchObject({
-            ultimaActividad: AHORA
-        });
+        const resultados = await Promise.all([
+            validarYRenovarSesion(SESION_ID, USUARIO_ID, { ahora: AHORA }),
+            validarYRenovarSesion(SESION_ID, USUARIO_ID, { ahora: AHORA })
+        ]);
+
+        expect(resultados).toEqual([
+            expect.objectContaining({ ultimaActividad: AHORA }),
+            expect.objectContaining({ ultimaActividad: AHORA })
+        ]);
 
         expect(updateMany).toHaveBeenCalledTimes(2);
         expect(updateMany).toHaveBeenNthCalledWith(2, {

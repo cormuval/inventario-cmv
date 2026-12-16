@@ -1,5 +1,14 @@
 // config
-import { ROL_ADMINISTRADOR, ROL_VISUALIZADOR_DROGUERIA, ROLES_GESTIONAN_PEDIDOS, ROLES_OPERAN_ENTRADA, ROLES_OPERAN_SALIDA } from "@/config/auth";
+import {
+    CODIGO_CIERRE_SESION,
+    INACTIVIDAD_SESION_SEGUNDOS,
+    ROL_ADMINISTRADOR,
+    ROL_VISUALIZADOR_DROGUERIA,
+    ROLES_GESTIONAN_PEDIDOS,
+    ROLES_OPERAN_ENTRADA,
+    ROLES_OPERAN_SALIDA,
+    type CodigoCierreSesion
+} from "@/config/auth";
 
 // lib
 import {
@@ -26,6 +35,48 @@ export interface SessionUser {
 export interface SessionContext {
     user: SessionUser;
     session: EstadoSesionPersistente;
+}
+
+/** Clasifica un JWT con sesión persistente inválida para el guard de rutas. */
+export async function obtenerMotivoCierreSesion(): Promise<CodigoCierreSesion | null> {
+    const session = await auth();
+    const usuarioId = session?.user?.id;
+    const sesionId = session?.sesionId;
+
+    if (
+        typeof usuarioId !== "string" ||
+        usuarioId.length === 0 ||
+        typeof sesionId !== "string" ||
+        sesionId.length === 0
+    ) {
+        return null;
+    }
+
+    const sesion = await prisma.sesionUsuario.findUnique({
+        where: { id: sesionId },
+        select: {
+            usuarioId: true,
+            ultimaActividad: true,
+            expiraEn: true,
+            revocadaEn: true
+        }
+    });
+
+    if (!sesion || sesion.usuarioId !== usuarioId || sesion.revocadaEn !== null) {
+        return null;
+    }
+
+    const ahoraMs = Date.now();
+
+    if (sesion.expiraEn.getTime() <= ahoraMs) {
+        return CODIGO_CIERRE_SESION.DURACION_MAXIMA;
+    }
+
+    if (sesion.ultimaActividad.getTime() <= ahoraMs - INACTIVIDAD_SESION_SEGUNDOS * 1_000) {
+        return CODIGO_CIERRE_SESION.INACTIVIDAD;
+    }
+
+    return null;
 }
 
 /**

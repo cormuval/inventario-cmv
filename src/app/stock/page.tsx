@@ -10,6 +10,7 @@ import { Paginacion } from "@/shared/components/inventario/paginacion";
 import { AppLayout } from "@/shared/components/layout/app-layout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/components/ui/card";
 import { Select } from "@/shared/components/ui/select";
+import { requireRouteSessionUser } from "@/shared/lib/ruta-protegida";
 
 // utils
 import { leerPagina, obtenerParametro, type ParametrosUrl } from "@/shared/utils/filtros-registros";
@@ -21,6 +22,7 @@ interface StockPageProps {
 }
 
 export default async function StockPage({ searchParams }: StockPageProps): Promise<React.ReactElement> {
+    await requireRouteSessionUser();
     const params = await searchParams;
     const data = await listarStockConsolidado({
         centroId: obtenerParametro(params, "centroId"),

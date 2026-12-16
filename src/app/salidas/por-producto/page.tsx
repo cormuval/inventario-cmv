@@ -21,6 +21,7 @@ import {
     parametrosDeFiltros,
     type ParametrosUrl
 } from "@/shared/utils/filtros-registros";
+import { requireRouteSessionUser } from "@/shared/lib/ruta-protegida";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +30,7 @@ interface SalidasPorProductoPageProps {
 }
 
 export default async function SalidasPorProductoPage({ searchParams }: SalidasPorProductoPageProps): Promise<React.ReactElement> {
+    await requireRouteSessionUser();
     const params = await searchParams;
     const filtros = leerFiltrosRegistros(params, fechaHoyChile());
     const productoId = leerProductoId(obtenerParametro(params, "productoId"));

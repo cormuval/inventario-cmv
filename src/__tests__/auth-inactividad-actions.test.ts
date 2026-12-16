@@ -96,6 +96,14 @@ describe("acciones de inactividad de sesión", () => {
         expect(orden).toEqual(["revocar", "signOut"]);
     });
 
+    it("ejecuta signOut aunque la revocación de la sesión falle", async () => {
+        revokeMock.mockRejectedValueOnce(new Error("base de datos no disponible"));
+
+        await expect(cerrarSesion()).rejects.toThrow("base de datos no disponible");
+
+        expect(signOutMock).toHaveBeenCalledWith({ redirectTo: "/auth/login" });
+    });
+
     it("usa un código distinto para duración máxima aunque la inactividad también venció", async () => {
         await cerrarSesionPorExpiracion("duracion_maxima");
 

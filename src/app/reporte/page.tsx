@@ -15,6 +15,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/shared/components/ui
 // utils
 import { leerFiltrosReporte, parametrosDeReporte } from "@/modules/reporte/utils/periodo";
 import { fechaHoyChile, type ParametrosUrl } from "@/shared/utils/filtros-registros";
+import { requireRouteSessionUser } from "@/shared/lib/ruta-protegida";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,7 @@ interface ReportePageProps {
 }
 
 export default async function ReportePage({ searchParams }: ReportePageProps): Promise<React.ReactElement> {
+    await requireRouteSessionUser();
     const filtros = leerFiltrosReporte(await searchParams, fechaHoyChile());
     const reporte = await consultarReporte(filtros);
     // Para R02/R03/R06/R07 el centro es fijo: no cuenta como selección del árbol.

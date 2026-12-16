@@ -10,6 +10,7 @@ import { RecepcionPrestamoView } from "@/modules/orden-entrada/components/recepc
 // lib
 import { puedeOperarEntrada } from "@/shared/lib/auth";
 import { obtenerAlcanceInventario } from "@/shared/lib/inventario-alcance";
+import { requireRouteSessionUser } from "@/shared/lib/ruta-protegida";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,7 @@ interface RecepcionPrestamosPageProps {
 export default async function RecepcionPrestamosPage({
     searchParams
 }: RecepcionPrestamosPageProps): Promise<React.ReactElement> {
+    await requireRouteSessionUser();
     const alcance = await obtenerAlcanceInventario();
 
     if (!puedeOperarEntrada(alcance.usuario.rol)) {

@@ -9,7 +9,7 @@ import {
 } from "@/modules/productos/actions/productos.action";
 
 // lib
-import { requireSessionUser } from "@/shared/lib/auth";
+import { requireRouteSessionUser } from "@/shared/lib/ruta-protegida";
 
 // app
 import ProductosPage from "@/app/productos/page";
@@ -21,8 +21,10 @@ vi.mock("@/modules/productos/actions/productos.action", () => ({
 }));
 
 vi.mock("@/shared/lib/auth", () => ({
-    requireSessionUser: vi.fn(),
     puedeAdministrar: (rol: string) => rol === "R01"
+}));
+vi.mock("@/shared/lib/ruta-protegida", () => ({
+    requireRouteSessionUser: vi.fn()
 }));
 
 vi.mock("@/shared/components/layout/app-layout", () => ({
@@ -54,7 +56,7 @@ function prepararConsulta(): void {
 }
 
 function prepararSesion(rol: string): void {
-    vi.mocked(requireSessionUser).mockResolvedValue({
+    vi.mocked(requireRouteSessionUser).mockResolvedValue({
         id: "usuario-1",
         nombre: "Usuario",
         apPaterno: "Prueba",

@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 // config
-import { INACTIVIDAD_SESION_SEGUNDOS } from "@/config/auth";
+import {
+    INACTIVIDAD_SESION_SEGUNDOS,
+    INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS
+} from "@/config/auth";
 
 // actions
 import {
@@ -16,21 +19,17 @@ import {
 
 // utils
 import { calcularEstadoInactividad, type EstadoInactividad } from "@/modules/auth/utils/inactividad";
+import {
+    CANAL_INACTIVIDAD,
+    CLAVE_STORAGE_INACTIVIDAD,
+    publicarCierreSesionManual,
+    type MensajeSincronizacion
+} from "@/modules/auth/utils/sincronizacion";
 
-const INTERVALO_RENOVACION_MS = 60_000;
+const INTERVALO_RENOVACION_MS = INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS * 1_000;
 const INTERVALO_RELOJ_MS = 1_000;
 const REINTENTO_CIERRE_MS = 1_000;
 const MAX_REINTENTOS_CIERRE = 3;
-const CANAL_INACTIVIDAD = "inventario-aps-inactividad";
-const CLAVE_STORAGE = "inventario-aps-inactividad-v1";
-
-interface MensajeSincronizacion {
-    version: 1;
-    tipo: "renovacion" | "cierre";
-    estado?: EstadoActividadCliente;
-    motivo?: MotivoCierreSesion;
-}
-
 export interface EstadoInactividadCliente extends EstadoInactividad {
     renovando: boolean;
     cierreEnCurso: boolean;
@@ -66,7 +65,10 @@ function esMensajeSincronizacion(valor: unknown): valor is MensajeSincronizacion
 
     const mensaje = valor as Record<string, unknown>;
 
-    if (mensaje.version !== 1 || (mensaje.tipo !== "renovacion" && mensaje.tipo !== "cierre")) {
+    if (
+        mensaje.version !== 1 ||
+        (mensaje.tipo !== "renovacion" && mensaje.tipo !== "cierre" && mensaje.tipo !== "cierre_manual")
+    ) {
         return false;
     }
 
@@ -74,7 +76,7 @@ function esMensajeSincronizacion(valor: unknown): valor is MensajeSincronizacion
         return esEstadoActividadCliente(mensaje.estado);
     }
 
-    return esMotivoCierre(mensaje.motivo);
+    return mensaje.tipo === "cierre_manual" || esMotivoCierre(mensaje.motivo);
 }
 
 export function useInactividadSesion(
@@ -106,6 +108,10 @@ export function useInactividadSesion(
     const pathnameRef = useRef(pathname);
 
     const aplicarEstado = useCallback((siguiente: EstadoActividadCliente): EstadoActividadCliente => {
+        if (siguiente.ultimaActividadMs < estadoRef.current.ultimaActividadMs) {
+            return estadoRef.current;
+        }
+
         const estadoConfirmado: EstadoActividadCliente = {
             ...siguiente,
             absolutaExpiraEnMs: Math.min(
@@ -132,8 +138,8 @@ export function useInactividadSesion(
         }
 
         try {
-            window.localStorage.setItem(CLAVE_STORAGE, JSON.stringify(mensaje));
-            window.localStorage.removeItem(CLAVE_STORAGE);
+            window.localStorage.setItem(CLAVE_STORAGE_INACTIVIDAD, JSON.stringify(mensaje));
+            window.localStorage.removeItem(CLAVE_STORAGE_INACTIVIDAD);
         } catch {
             // El almacenamiento puede estar bloqueado; la pestaña sigue funcionando sola.
         }
@@ -240,7 +246,7 @@ export function useInactividadSesion(
         [aplicarEstado, publicar]
     );
 
-    const cerrarSesionManual = useCallback(async (): Promise<void> => {
+    const cerrarSesionManualInterno = useCallback(async (difundir: boolean): Promise<void> => {
         if (cierreManualIniciadoRef.current || cierreEnCursoRef.current || cierreConfirmadoRef.current) {
             return;
         }
@@ -252,14 +258,9 @@ export function useInactividadSesion(
             cierreReintentoTimerRef.current = null;
         }
 
-        const motivo =
-            estadoRef.current.absolutaExpiraEnMs < estadoRef.current.inactividadExpiraEnMs
-                ? "duracion_maxima"
-                : "inactividad";
-
-        if (!cierreDifundidoRef.current) {
+        if (difundir && !cierreDifundidoRef.current) {
             cierreDifundidoRef.current = true;
-            publicar({ version: 1, tipo: "cierre", motivo });
+            publicarCierreSesionManual();
         }
 
         cierreEnCursoRef.current = true;
@@ -283,7 +284,12 @@ export function useInactividadSesion(
             cierreEnCursoRef.current = false;
             cierreManualIniciadoRef.current = false;
         }
-    }, [publicar]);
+    }, []);
+
+    const cerrarSesionManual = useCallback(
+        (): Promise<void> => cerrarSesionManualInterno(true),
+        [cerrarSesionManualInterno]
+    );
 
     const calculo = useMemo(
         () =>
@@ -340,6 +346,11 @@ export function useInactividadSesion(
                         return;
                     }
 
+                    if (evento.data.tipo === "cierre_manual") {
+                        void cerrarSesionManualInterno(false);
+                        return;
+                    }
+
                     if (evento.data.tipo === "cierre" && evento.data.motivo) {
                         cerrarPorExpiracion(evento.data.motivo, false);
                     }
@@ -358,7 +369,7 @@ export function useInactividadSesion(
         }
 
         const recibirStorage = (evento: StorageEvent): void => {
-            if (evento.key !== CLAVE_STORAGE || !evento.newValue) {
+            if (evento.key !== CLAVE_STORAGE_INACTIVIDAD || !evento.newValue) {
                 return;
             }
 
@@ -376,6 +387,8 @@ export function useInactividadSesion(
                     !cierreConfirmadoRef.current
                 ) {
                     aplicarEstado(mensaje.estado);
+                } else if (mensaje.tipo === "cierre_manual") {
+                    void cerrarSesionManualInterno(false);
                 } else if (mensaje.tipo === "cierre" && mensaje.motivo) {
                     cerrarPorExpiracion(mensaje.motivo, false);
                 }
@@ -386,7 +399,7 @@ export function useInactividadSesion(
 
         window.addEventListener("storage", recibirStorage);
         return () => window.removeEventListener("storage", recibirStorage);
-    }, [aplicarEstado, cerrarPorExpiracion]);
+    }, [aplicarEstado, cerrarPorExpiracion, cerrarSesionManualInterno]);
 
     useEffect(() => {
         const registrarEvento = (): void => {

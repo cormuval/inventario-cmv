@@ -11,6 +11,7 @@ import { AppSidebarShell, type LayoutUserProfile } from "@/shared/components/lay
 // lib
 import { obtenerContextoSesion } from "@/shared/lib/auth";
 import { prisma } from "@/shared/lib/prisma";
+import { redirigirSesionInvalida } from "@/shared/lib/ruta-protegida";
 
 // actions
 import { obtenerPrestamosEnTransitoCentroAction } from "@/modules/orden-entrada/actions/notificaciones-prestamos.action";
@@ -19,7 +20,7 @@ export async function AppLayout({ children }: { children: ReactNode }): Promise<
     const contexto = await obtenerContextoSesion();
 
     if (!contexto) {
-        redirect(RUTA_LOGIN);
+        return redirigirSesionInvalida();
     }
 
     const user = contexto.user;

@@ -8,7 +8,8 @@ const { authMock, nextAuthOptions, persistentMocks, prismaMock } = vi.hoisted(()
         validarYRenovarSesion: vi.fn()
     },
     prismaMock: {
-        usuario: { findUnique: vi.fn() }
+        usuario: { findUnique: vi.fn() },
+        sesionUsuario: { findUnique: vi.fn() }
     }
 }));
 
@@ -28,7 +29,11 @@ vi.mock("@/shared/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/modules/auth/lib/sesion-persistente", () => persistentMocks);
 
 import "@/auth";
-import { obtenerContextoSesion, requireSessionUser } from "@/shared/lib/auth";
+import {
+    obtenerContextoSesion,
+    obtenerMotivoCierreSesion,
+    requireSessionUser
+} from "@/shared/lib/auth";
 
 interface AuthCallbacks {
     jwt: (argumentos: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -75,6 +80,7 @@ function usuarioParaJwt(overrides: Partial<UsuarioMock> = {}): UsuarioMock {
 describe("integración de inactividad con Auth.js", () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        vi.spyOn(Date, "now").mockReturnValue(AHORA.getTime());
         prismaMock.usuario.findUnique.mockResolvedValue(usuarioActivo);
         persistentMocks.crearSesionPersistente.mockResolvedValue(sesionPersistente);
         persistentMocks.validarYRenovarSesion.mockResolvedValue(sesionPersistente);
@@ -218,5 +224,35 @@ describe("integración de inactividad con Auth.js", () => {
         await expect(requireSessionUser()).rejects.toThrow(
             "Sesion no valida. Vuelve a iniciar sesion con tu cuenta institucional."
         );
+    });
+
+    it("clasifica el vencimiento persistente por duración máxima antes que por inactividad", async () => {
+        authMock.mockResolvedValue({
+            user: { id: usuarioActivo.id },
+            sesionId: sesionPersistente.id
+        });
+        prismaMock.sesionUsuario.findUnique.mockResolvedValue({
+            usuarioId: usuarioActivo.id,
+            ultimaActividad: AHORA,
+            expiraEn: AHORA,
+            revocadaEn: null
+        });
+
+        await expect(obtenerMotivoCierreSesion()).resolves.toBe("sesion_duracion_maxima");
+    });
+
+    it("clasifica como inactividad una sesión persistente sin expiración absoluta", async () => {
+        authMock.mockResolvedValue({
+            user: { id: usuarioActivo.id },
+            sesionId: sesionPersistente.id
+        });
+        prismaMock.sesionUsuario.findUnique.mockResolvedValue({
+            usuarioId: usuarioActivo.id,
+            ultimaActividad: new Date(AHORA.getTime() - 1_800_000),
+            expiraEn: new Date(AHORA.getTime() + 1_000),
+            revocadaEn: null
+        });
+
+        await expect(obtenerMotivoCierreSesion()).resolves.toBe("sesion_inactividad");
     });
 });

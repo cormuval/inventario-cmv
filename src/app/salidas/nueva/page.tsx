@@ -13,12 +13,14 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/shared/components/ui
 import { puedeOperarSalida } from "@/shared/lib/auth";
 import { obtenerAlcanceInventario } from "@/shared/lib/inventario-alcance";
 import { prisma } from "@/shared/lib/prisma";
+import { requireRouteSessionUser } from "@/shared/lib/ruta-protegida";
 
 export const dynamic = "force-dynamic";
 
 const SIN_LOTES: LotesDisponiblesResultado = { ok: true, message: "", lotes: [] };
 
 export default async function NuevaSalidaPage(): Promise<React.ReactElement> {
+    await requireRouteSessionUser();
     const alcance = await obtenerAlcanceInventario();
     const puedeRegistrar = puedeOperarSalida(alcance.usuario.rol);
     const centroInicial = alcance.centroId ?? alcance.centros[0]?.id ?? null;

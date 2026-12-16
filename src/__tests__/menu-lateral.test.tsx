@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 // components
 import { AppSidebarShell } from "@/shared/components/layout/app-sidebar-shell";
@@ -11,6 +11,9 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/modules/auth/actions/auth.action", () => ({
     cerrarSesion: vi.fn()
+}));
+vi.mock("@/modules/auth/components/control-inactividad-sesion", () => ({
+    ControlInactividadSesion: () => null
 }));
 
 function hrefs(rolId: string): string[] {
@@ -71,6 +74,16 @@ describe("esRutaActiva", () => {
 });
 
 describe("AppSidebarShell", () => {
+    beforeEach(() => {
+        vi.stubGlobal("BroadcastChannel", undefined);
+        vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
     it("muestra los encabezados de grupo y marca la subopción activa", () => {
         render(
             <AppSidebarShell
@@ -93,5 +106,31 @@ describe("AppSidebarShell", () => {
         expect(screen.getByText("Gestión de salida")).toBeInTheDocument();
         expect(screen.queryByText("Nueva salida")).not.toBeInTheDocument();
         expect(screen.getAllByRole("link", { name: "Registros de salida" })[0]).toHaveClass("bg-teal-600");
+    });
+
+    it("publica el cierre manual del sidebar sin un motivo de expiración", () => {
+        render(
+            <AppSidebarShell
+                profile={{
+                    nombreCompleto: "Encargado Centro",
+                    email: "encargado@cmvalparaiso.cl",
+                    rol: "Encargado Centro",
+                    rolId: "R02",
+                    centro: "CESFAM Barón",
+                    bodegas: []
+                }}
+                estadoActividad={estadoActividad}
+            >
+                <div>Contenido</div>
+            </AppSidebarShell>
+        );
+
+        fireEvent.click(screen.getByRole("button", { name: "Cerrar sesion" }));
+
+        const mensajes = vi.mocked(Storage.prototype.setItem).mock.calls
+            .filter(([clave]) => clave === "inventario-aps-inactividad-v1")
+            .map(([, valor]) => JSON.parse(valor));
+        expect(mensajes).toContainEqual({ version: 1, tipo: "cierre_manual" });
+        expect(JSON.stringify(mensajes)).not.toContain("motivo");
     });
 });

@@ -22,7 +22,7 @@ vi.mock("next/navigation", () => ({
 
 interface MensajeCanal {
     version: 1;
-    tipo: "renovacion" | "cierre";
+    tipo: "renovacion" | "cierre" | "cierre_manual";
     estado?: EstadoActividadCliente;
     motivo?: "inactividad" | "duracion_maxima";
 }
@@ -364,6 +364,63 @@ describe("ControlInactividadSesion", () => {
 
         primera.unmount();
         segunda.unmount();
+    });
+
+    it("sincroniza un cierre manual sin convertirlo en un motivo de expiración", async () => {
+        const primera = render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
+        render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
+
+        act(() => {
+            vi.advanceTimersByTime(25 * 60 * 1_000);
+        });
+
+        const cerrar = screen.getAllByRole("button", { name: "Cerrar sesión" })[0];
+        fireEvent.click(cerrar);
+        await flushPromises();
+
+        expect(cerrarSesionMock).toHaveBeenCalledTimes(2);
+        expect(cerrarExpiracionMock).not.toHaveBeenCalled();
+        const cierresManuales = CanalFalso.instancias.flatMap((canal) =>
+            canal.postMessage.mock.calls.filter(([mensaje]) => mensaje.tipo === "cierre_manual")
+        );
+        expect(cierresManuales).toHaveLength(1);
+
+        primera.unmount();
+    });
+
+    it("ignora una renovación recibida que sea más antigua que la actividad confirmada", async () => {
+        render(
+            <ControlInactividadSesion
+                estadoInicial={estadoInicial({
+                    ultimaActividadMs: AHORA + 5 * 60 * 1_000,
+                    inactividadExpiraEnMs: AHORA + 35 * 60 * 1_000
+                })}
+            />
+        );
+
+        act(() => {
+            CanalFalso.instancias[0]?.onmessage?.({
+                data: {
+                    version: 1,
+                    tipo: "renovacion",
+                    estado: estadoInicial({
+                        ultimaActividadMs: AHORA + 1 * 60 * 1_000,
+                        inactividadExpiraEnMs: AHORA + 31 * 60 * 1_000
+                    })
+                }
+            } as MessageEvent<MensajeCanal>);
+        });
+
+        act(() => {
+            vi.advanceTimersByTime(30 * 60 * 1_000);
+        });
+
+        expect(cerrarExpiracionMock).not.toHaveBeenCalled();
+        act(() => {
+            vi.advanceTimersByTime(5 * 60 * 1_000);
+        });
+        await flushPromises();
+        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad");
     });
     it("usa el fallback storage para recibir renovaciones sin BroadcastChannel", async () => {
         vi.stubGlobal("BroadcastChannel", undefined);

@@ -12,6 +12,9 @@ import HomePage from "@/app/page";
 vi.mock("@/shared/lib/inventario-alcance", () => ({
     obtenerAlcanceInventario: vi.fn()
 }));
+vi.mock("@/shared/lib/ruta-protegida", () => ({
+    requireRouteSessionUser: vi.fn().mockResolvedValue({})
+}));
 
 vi.mock("@/shared/lib/prisma", () => ({
     prisma: {
