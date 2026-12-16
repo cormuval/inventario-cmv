@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { EstadoActividadCliente } from "@/modules/auth/actions/auth.action";
 import { ControlInactividadSesion } from "@/modules/auth/components/control-inactividad-sesion";
@@ -29,17 +29,23 @@ interface MensajeCanal {
 
 class CanalFalso {
     static instancias: CanalFalso[] = [];
+    readonly nombre: string;
+    cerrado = false;
     onmessage: ((event: MessageEvent<MensajeCanal>) => void) | null = null;
     postMessage = vi.fn((mensaje: MensajeCanal) => {
         for (const instancia of CanalFalso.instancias) {
-            if (instancia !== this) {
+            if (instancia !== this && instancia.nombre === this.nombre && !instancia.cerrado) {
                 instancia.onmessage?.({ data: mensaje } as MessageEvent<MensajeCanal>);
             }
         }
     });
-    close = vi.fn();
+    close = vi.fn(() => {
+        this.cerrado = true;
+        this.onmessage = null;
+    });
 
-    constructor() {
+    constructor(nombre: string) {
+        this.nombre = nombre;
         CanalFalso.instancias.push(this);
     }
 }
@@ -310,41 +316,55 @@ describe("ControlInactividadSesion", () => {
     });
 
     it("sincroniza renovaciones y cierres entre pestañas por BroadcastChannel", async () => {
-        render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
+        const registrarListeners = vi.spyOn(document, "addEventListener").mockImplementation(() => undefined);
+        const primera = render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
+        const segunda = render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
+        registrarListeners.mockRestore();
         const nuevoVencimiento = AHORA + 60 * 60 * 1_000;
-        act(() => {
-            CanalFalso.instancias[0]?.onmessage?.({
-                data: {
-                    version: 1,
-                    tipo: "renovacion",
-                    estado: estadoInicial({
-                        servidorAhoraMs: AHORA,
-                        ultimaActividadMs: AHORA + 30 * 60 * 1_000,
-                        inactividadExpiraEnMs: nuevoVencimiento
-                    })
-                }
-            } as MessageEvent<MensajeCanal>);
+        registrarActividadMock.mockResolvedValueOnce({
+            servidorAhoraMs: AHORA,
+            ultimaActividadMs: AHORA + 30 * 60 * 1_000,
+            inactividadExpiraEnMs: nuevoVencimiento,
+            absolutaExpiraEnMs: AHORA + OCHO_HORAS
         });
+
+        act(() => {
+            vi.advanceTimersByTime(25 * 60 * 1_000);
+        });
+        const continuar = screen.getAllByRole("button", { name: "Seguir conectado" })[0];
+        act(() => {
+            fireEvent.click(continuar);
+        });
+        await flushPromises();
+
+        expect(registrarActividadMock).toHaveBeenCalledTimes(1);
+        expect(CanalFalso.instancias[0]?.postMessage).toHaveBeenCalledWith(
+            expect.objectContaining({ version: 1, tipo: "renovacion" })
+        );
 
         act(() => {
             vi.advanceTimersByTime(INACTIVIDAD);
         });
         expect(cerrarExpiracionMock).not.toHaveBeenCalled();
+
         act(() => {
             vi.advanceTimersByTime(30 * 60 * 1_000);
         });
-        await flushPromises();
-        expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
+        expect(screen.getAllByRole("alertdialog")).toHaveLength(2);
 
         act(() => {
-            CanalFalso.instancias[0]?.onmessage?.({
-                data: { version: 1, tipo: "cierre", motivo: "inactividad" }
-            } as MessageEvent<MensajeCanal>);
+            vi.advanceTimersByTime(5 * 60 * 1_000);
         });
         await flushPromises();
-        expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
-    });
+        expect(cerrarExpiracionMock).toHaveBeenCalledTimes(2);
+        const cierresDifundidos = CanalFalso.instancias.flatMap((canal) =>
+            canal.postMessage.mock.calls.filter(([mensaje]) => mensaje.tipo === "cierre")
+        );
+        expect(cierresDifundidos).toHaveLength(1);
 
+        primera.unmount();
+        segunda.unmount();
+    });
     it("usa el fallback storage para recibir renovaciones sin BroadcastChannel", async () => {
         vi.stubGlobal("BroadcastChannel", undefined);
         render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
@@ -438,12 +458,55 @@ describe("ControlInactividadSesion", () => {
         expect(continuar).toHaveFocus();
     });
 
+    it("mantiene el foco en el alertdialog cuando ambos controles están deshabilitados", async () => {
+        let resolverCierre: (() => void) | undefined;
+        cerrarExpiracionMock.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    resolverCierre = resolve;
+                })
+        );
+        render(<ControlInactividadSesion estadoInicial={estadoInicial({ inactividadExpiraEnMs: AHORA + 1_000 })} />);
+
+        act(() => {
+            vi.advanceTimersByTime(1_000);
+        });
+        await flushPromises();
+
+        const dialogo = screen.getByRole("alertdialog");
+        const cerrar = screen.getByRole("button", { name: "Cerrando..." });
+        const continuar = screen.getByRole("button", { name: "Seguir conectado" });
+        expect(cerrar).toBeDisabled();
+        expect(continuar).toBeDisabled();
+        dialogo.focus();
+
+        const tab = createEvent.keyDown(dialogo, { key: "Tab" });
+        fireEvent(dialogo, tab);
+        expect(tab.defaultPrevented).toBe(true);
+        expect(dialogo).toHaveFocus();
+
+        const shiftTab = createEvent.keyDown(dialogo, { key: "Tab", shiftKey: true });
+        fireEvent(dialogo, shiftTab);
+        expect(shiftTab.defaultPrevented).toBe(true);
+        expect(dialogo).toHaveFocus();
+
+        resolverCierre?.();
+        await flushPromises();
+    });
+
     it("ignora una respuesta tardía de renovación después de comenzar el cierre", async () => {
         let resolver: ((value: EstadoActividadCliente) => void) | undefined;
+        let resolverCierre: (() => void) | undefined;
         registrarActividadMock.mockImplementationOnce(
             () =>
                 new Promise<EstadoActividadCliente>((resolve) => {
                     resolver = resolve;
+                })
+        );
+        cerrarExpiracionMock.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    resolverCierre = resolve;
                 })
         );
         render(<ControlInactividadSesion estadoInicial={estadoInicial({ inactividadExpiraEnMs: AHORA + 1_000 })} />);
@@ -454,9 +517,17 @@ describe("ControlInactividadSesion", () => {
         });
         await flushPromises();
         expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole("alertdialog")).toHaveTextContent("Quedan 0 segundos.");
+        expect(screen.getByRole("button", { name: "Cerrando..." })).toBeDisabled();
+
         resolver?.(estadoInicial({ inactividadExpiraEnMs: AHORA + 60 * 60 * 1_000 }));
         await flushPromises();
         expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole("alertdialog")).toHaveTextContent("Quedan 0 segundos.");
+        expect(screen.getByRole("button", { name: "Cerrando..." })).toBeDisabled();
+
+        resolverCierre?.();
+        await flushPromises();
     });
 
     it("limpia listeners, canal y timers al desmontar", async () => {
@@ -467,5 +538,49 @@ describe("ControlInactividadSesion", () => {
         await flushPromises();
         expect(registrarActividadMock).not.toHaveBeenCalled();
         expect(canal?.close).toHaveBeenCalledTimes(1);
+    });
+
+    it("cancela el retry automático programado al desmontar", async () => {
+        cerrarExpiracionMock.mockRejectedValueOnce(new Error("sin red"));
+        const { unmount } = render(
+            <ControlInactividadSesion
+                estadoInicial={estadoInicial({ inactividadExpiraEnMs: AHORA + 1_000 })}
+            />
+        );
+
+        act(() => {
+            vi.advanceTimersByTime(1_000);
+        });
+        await flushPromises();
+        expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
+
+        unmount();
+        act(() => {
+            vi.advanceTimersByTime(10_000);
+        });
+        expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("remueve el listener storage al desmontar y no procesa cargas posteriores", async () => {
+        vi.stubGlobal("BroadcastChannel", undefined);
+        const remover = vi.spyOn(window, "removeEventListener");
+        const { unmount } = render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
+        unmount();
+
+        expect(remover).toHaveBeenCalledWith("storage", expect.any(Function));
+        act(() => {
+            window.dispatchEvent(
+                new StorageEvent("storage", {
+                    key: "inventario-aps-inactividad-v1",
+                    newValue: JSON.stringify({
+                        version: 1,
+                        tipo: "cierre",
+                        motivo: "inactividad"
+                    })
+                })
+            );
+        });
+        await flushPromises();
+        expect(cerrarExpiracionMock).not.toHaveBeenCalled();
     });
 });

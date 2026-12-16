@@ -36,6 +36,17 @@ export function ControlInactividadSesion({ estadoInicial }: ControlInactividadSe
         abiertoAnteriorRef.current = abierto;
     }, [abierto, estado.fase]);
 
+    useEffect(() => {
+        if (
+            abierto &&
+            estado.cierreEnCurso &&
+            dialogoRef.current &&
+            !dialogoRef.current.contains(document.activeElement)
+        ) {
+            dialogoRef.current.focus();
+        }
+    }, [abierto, estado.cierreEnCurso]);
+
     const manejarTeclaDialogo = useCallback((evento: React.KeyboardEvent<HTMLDivElement>): void => {
         if (evento.key !== "Tab") {
             return;
@@ -49,6 +60,8 @@ export function ControlInactividadSesion({ estadoInicial }: ControlInactividadSe
         );
 
         if (controles.length === 0) {
+            evento.preventDefault();
+            dialogoRef.current?.focus();
             return;
         }
 
@@ -85,6 +98,7 @@ export function ControlInactividadSesion({ estadoInicial }: ControlInactividadSe
             <div
                 ref={dialogoRef}
                 role="alertdialog"
+                tabIndex={-1}
                 aria-modal="true"
                 aria-labelledby="inactividad-sesion-titulo"
                 onKeyDown={manejarTeclaDialogo}
