@@ -109,9 +109,11 @@ interface SessionUser {
 }
 ```
 
-Ambas funciones **revalidan contra la base de datos** en cada llamada. Esto tiene un costo
-de una consulta indexada por request, a cambio de que una baja o un cambio de rol tenga
-efecto inmediato, sin esperar a que expire el token de 8 horas.
+Ambas funciones **revalidan contra la base de datos** en cada llamada. Esto tiene el costo
+de una o mas consultas indexadas por request (usuario y sesion) y, cuando corresponde, una
+escritura de renovacion limitada a una vez por minuto, a cambio de que una baja, un cambio
+de rol o la expiracion de la sesion tengan efecto inmediato, sin esperar a que expire el
+token de 8 horas.
 
 Ademas de validar el usuario, el servidor exige un `sesionId` persistente, comprueba que la
 fila pertenezca al usuario, no este revocada y que siga dentro de sus dos vencimientos:
@@ -201,7 +203,8 @@ se hace por seed y no por migracion.
 
 ## 11. Verificacion
 
-Automatizado — `npm test` (16 tests, `src/__tests__/auth-dominio.test.ts` cubre RN-3):
+Verificacion historica (2026-08-10) — `npm test` (16 tests, `src/__tests__/auth-dominio.test.ts`
+cubre RN-3):
 
 - acepta los dos correos institucionales habilitados;
 - acepta mayusculas y espacios alrededor;
@@ -228,13 +231,19 @@ Con credenciales reales cargadas en `.env` (2026-08-10):
 | CP-7 | Cerrar sesion | Vuelve a `/auth/login`; `/stock` ya no es accesible | OK (manual) |
 | CP-8 | Ir a `/auth/login` con sesion activa | Redirige a `/` | OK (manual) |
 
-Estado del entorno: `npx tsc --noEmit` sin errores, `npm run build` correcto, `npm test` 16/16.
+Estado del entorno historico (2026-08-10): `npx tsc --noEmit` sin errores, `npm run build`
+correcto, `npm test` 16/16.
 CP-2 a CP-8 fueron ejecutados manualmente en el navegador por Renzo Vergara el 2026-08-10,
 con MySQL local sembrado y credenciales reales de Google Cloud.
 
 CP-6 quedo sin ejecutar: requiere desactivar un funcionario (`Estado = false`) durante la
 prueba y no se hizo. La ruta esta cubierta por codigo en dos puntos (`signIn` en `src/auth.ts`
 y `obtenerSessionUser` en `src/shared/lib/auth.ts`), pero no por una prueba end-to-end.
+
+Verificacion integral actualizada (2026-12-16): `npm.cmd test` aprobo 96 archivos y 728
+pruebas; las seis pruebas enfocadas de inactividad aprobaron 61/61. `npx.cmd tsc --noEmit`
+y `npm.cmd run build` finalizaron sin errores. `npm.cmd run lint` permanece bloqueado por la
+ausencia preexistente de configuracion ESLint migrada; no se modifico esa configuracion.
 
 ## 12. Decisiones y riesgos
 
