@@ -96,7 +96,11 @@ describe("ControlInactividadSesion", () => {
             ultimaActividadMs: AHORA + 1_000,
             inactividadExpiraEnMs: AHORA + INACTIVIDAD + 1_000
         }));
-        cerrarExpiracionMock.mockResolvedValue({ estado: "cerrada", motivo: "inactividad" });
+        cerrarExpiracionMock.mockResolvedValue({
+            estado: "cerrada",
+            motivo: "inactividad",
+            revocacion: "propia"
+        });
         cerrarSesionMock.mockResolvedValue(undefined);
     });
 
@@ -323,7 +327,7 @@ describe("ControlInactividadSesion", () => {
         cerrarExpiracionMock
             .mockImplementationOnce(async () => {
                 orden.push("confirmar");
-                return { estado: "cerrada", motivo: "inactividad" };
+                return { estado: "cerrada", motivo: "inactividad", revocacion: "propia" };
             });
         vi.spyOn(Storage.prototype, "setItem").mockImplementation((_clave, valor) => {
             const mensaje = JSON.parse(valor);
@@ -352,7 +356,7 @@ describe("ControlInactividadSesion", () => {
         vi.stubGlobal("BroadcastChannel", undefined);
         cerrarExpiracionMock
             .mockRejectedValueOnce(new Error("sin red"))
-            .mockResolvedValueOnce({ estado: "cerrada", motivo: "inactividad" });
+            .mockResolvedValueOnce({ estado: "cerrada", motivo: "inactividad", revocacion: "propia" });
         const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => undefined);
 
         render(
@@ -376,6 +380,45 @@ describe("ControlInactividadSesion", () => {
         expect(cierres).toEqual([
             { version: 1, tipo: "cierre", motivo: "inactividad" }
         ]);
+    });
+
+    it("difunde una sola vez cuando dos pestañas confirman la misma expiración", async () => {
+        vi.stubGlobal("BroadcastChannel", undefined);
+        cerrarExpiracionMock
+            .mockReset()
+            .mockResolvedValueOnce({
+                estado: "cerrada",
+                motivo: "inactividad",
+                revocacion: "propia"
+            })
+            .mockResolvedValueOnce({
+                estado: "cerrada",
+                motivo: "inactividad",
+                revocacion: "previa"
+            });
+        const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => undefined);
+
+        render(
+            <>
+                <ControlInactividadSesion
+                    estadoInicial={estadoInicial({ inactividadExpiraEnMs: AHORA + 1_000 })}
+                />
+                <ControlInactividadSesion
+                    estadoInicial={estadoInicial({ inactividadExpiraEnMs: AHORA + 1_000 })}
+                />
+            </>
+        );
+
+        act(() => {
+            vi.advanceTimersByTime(1_000);
+        });
+        await flushPromises();
+
+        expect(cerrarExpiracionMock).toHaveBeenCalledTimes(2);
+        const cierres = setItem.mock.calls.filter(
+            ([clave]) => clave === "inventario-aps-inactividad-v1"
+        );
+        expect(cierres).toHaveLength(1);
     });
 
     it("no duplica el cierre automático mientras la acción está in-flight", async () => {
@@ -458,7 +501,7 @@ describe("ControlInactividadSesion", () => {
 
         cerrarExpiracionMock
             .mockReset()
-            .mockResolvedValueOnce({ estado: "cerrada", motivo: "inactividad" })
+            .mockResolvedValueOnce({ estado: "cerrada", motivo: "inactividad", revocacion: "propia" })
             .mockResolvedValueOnce({ estado: "invalida" });
 
         act(() => {

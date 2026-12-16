@@ -115,7 +115,8 @@ describe("acciones de inactividad de sesión", () => {
 
         await expect(cerrarSesionPorExpiracion("inactividad")).resolves.toEqual({
             estado: "cerrada",
-            motivo: "duracion_maxima"
+            motivo: "duracion_maxima",
+            revocacion: "propia"
         });
 
         expect(revokeExpiredMock).toHaveBeenCalledWith(
@@ -143,7 +144,8 @@ describe("acciones de inactividad de sesión", () => {
 
         await expect(cerrarSesionPorExpiracion("inactividad")).resolves.toEqual({
             estado: "cerrada",
-            motivo: "duracion_maxima"
+            motivo: "duracion_maxima",
+            revocacion: "propia"
         });
 
         expect(revokeExpiredMock).toHaveBeenCalledWith(
@@ -167,7 +169,8 @@ describe("acciones de inactividad de sesión", () => {
 
         await expect(cerrarSesionPorExpiracion("inactividad")).resolves.toEqual({
             estado: "cerrada",
-            motivo: "duracion_maxima"
+            motivo: "duracion_maxima",
+            revocacion: "previa"
         });
         expect(signOutMock).toHaveBeenCalledWith({ redirect: false });
     });
@@ -199,7 +202,8 @@ describe("acciones de inactividad de sesión", () => {
 
         await expect(cerrarSesionPorExpiracion("duracion_maxima")).resolves.toEqual({
             estado: "cerrada",
-            motivo: "inactividad"
+            motivo: "inactividad",
+            revocacion: "propia"
         });
 
         expect(signOutMock).toHaveBeenCalledWith({

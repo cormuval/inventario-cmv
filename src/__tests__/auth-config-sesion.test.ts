@@ -20,7 +20,7 @@ describe("middleware de sesiones persistentes", () => {
         expect(jwt({ token: { sesionExpiraEnMs: Date.now() - 1 } } as never)).toBeNull();
     });
 
-    it("no autoriza rutas de negocio mientras queda pendiente confirmar un cierre", () => {
+    it("redirige una ruta de negocio al login con la causa absoluta mientras queda pendiente confirmar un cierre", () => {
         const resultado = autorizado({
             auth: {
                 user: { id: "usuario-1" },
@@ -29,7 +29,37 @@ describe("middleware de sesiones persistentes", () => {
             request: request("http://localhost/stock")
         });
 
-        expect(resultado).toBe(false);
+        expect(resultado).toBeInstanceOf(Response);
+        expect((resultado as Response).headers.get("location")).toBe(
+            `http://localhost${RUTA_LOGIN}?error=${CODIGO_CIERRE_SESION.DURACION_MAXIMA}`
+        );
+    });
+
+    it("propaga jwt→session→authorized con motivo de duración máxima en una recarga directa", async () => {
+        const jwt = authConfig.callbacks?.jwt as JwtCallback;
+        const session = authConfig.callbacks?.session as NonNullable<
+            NonNullable<typeof authConfig.callbacks>["session"]
+        >;
+        const token = await jwt({
+            token: {
+                idUser: "usuario-1",
+                sesionId: "sesion-1",
+                sesionExpiraEnMs: Date.now()
+            }
+        } as never);
+        const sesion = session({
+            session: { user: {} },
+            token
+        } as never);
+        const resultado = autorizado({
+            auth: sesion as never,
+            request: request("http://localhost/stock")
+        });
+
+        expect(resultado).toBeInstanceOf(Response);
+        expect((resultado as Response).headers.get("location")).toBe(
+            `http://localhost${RUTA_LOGIN}?error=${CODIGO_CIERRE_SESION.DURACION_MAXIMA}`
+        );
     });
 
     it("deja cargar el login con una causa de cierre aunque el JWT heredado aún tenga usuario", () => {

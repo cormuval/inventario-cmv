@@ -30,6 +30,9 @@ export const RUTAS_PUBLICAS = [RUTA_LOGIN] as const;
 /** Duracion maxima de la sesion, en segundos (8 horas). */
 export const DURACION_SESION_SEGUNDOS = 60 * 60 * 8;
 
+/** Margen criptografico para que el cliente confirme el cierre sin ampliar el plazo de negocio. */
+export const VENTANA_TECNICA_CIERRE_SEGUNDOS = 5 * 60;
+
 /** Tiempo de inactividad significativa permitido antes de cerrar la sesión. */
 export const INACTIVIDAD_SESION_SEGUNDOS = 1_800;
 

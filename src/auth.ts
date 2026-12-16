@@ -2,7 +2,11 @@ import NextAuth from "next-auth";
 
 // config
 import { authConfig } from "@/auth.config";
-import { MOTIVO_RECHAZO, RUTA_LOGIN } from "@/config/auth";
+import {
+    MOTIVO_RECHAZO,
+    RUTA_LOGIN,
+    VENTANA_TECNICA_CIERRE_SEGUNDOS
+} from "@/config/auth";
 
 // lib
 import { crearSesionPersistente } from "@/modules/auth/lib/sesion-persistente";
@@ -185,7 +189,9 @@ function crearTokenCierrePendiente<T extends {
         token.idUser.length === 0 ||
         typeof token.sesionId !== "string" ||
         token.sesionId.length === 0 ||
-        typeof token.sesionExpiraEnMs !== "number"
+        typeof token.sesionExpiraEnMs !== "number" ||
+        !Number.isFinite(token.sesionExpiraEnMs) ||
+        Date.now() >= token.sesionExpiraEnMs + VENTANA_TECNICA_CIERRE_SEGUNDOS * 1_000
     ) {
         return null;
     }

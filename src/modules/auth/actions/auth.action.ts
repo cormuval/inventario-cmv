@@ -32,7 +32,11 @@ export interface EstadoActividadCliente {
 
 export type ResultadoCierreSesionPorExpiracion =
     | { estado: "activa"; estadoActividad: EstadoActividadCliente }
-    | { estado: "cerrada"; motivo: MotivoCierreSesion }
+    | {
+          estado: "cerrada";
+          motivo: MotivoCierreSesion;
+          revocacion: "propia" | "previa";
+      }
     | { estado: "invalida" };
 
 const ERROR_SESION_NO_VALIDA =
@@ -173,7 +177,7 @@ export async function cerrarSesionPorExpiracion(
 
         await limpiarSesionSinNavegar();
         return motivoConfirmado
-            ? { estado: "cerrada", motivo: motivoConfirmado }
+            ? { estado: "cerrada", motivo: motivoConfirmado, revocacion: "previa" }
             : { estado: "invalida" };
     }
 
@@ -209,7 +213,7 @@ export async function cerrarSesionPorExpiracion(
                 const motivoConfirmado = obtenerMotivoRevocacionConfirmado(sesionPersistente);
                 await limpiarSesionSinNavegar();
                 return motivoConfirmado
-                    ? { estado: "cerrada", motivo: motivoConfirmado }
+                    ? { estado: "cerrada", motivo: motivoConfirmado, revocacion: "previa" }
                     : { estado: "invalida" };
             }
 
@@ -219,5 +223,5 @@ export async function cerrarSesionPorExpiracion(
 
     await limpiarSesionSinNavegar();
 
-    return { estado: "cerrada", motivo: motivoReal };
+    return { estado: "cerrada", motivo: motivoReal, revocacion: "propia" };
 }

@@ -5,6 +5,7 @@ import Google from "next-auth/providers/google";
 import {
     DOMINIO_INSTITUCIONAL,
     DURACION_SESION_SEGUNDOS,
+    VENTANA_TECNICA_CIERRE_SEGUNDOS,
     CODIGO_CIERRE_SESION,
     RUTA_INICIO,
     RUTA_LOGIN,
@@ -32,7 +33,7 @@ export const authConfig = {
     ],
     session: {
         strategy: "jwt",
-        maxAge: DURACION_SESION_SEGUNDOS
+        maxAge: DURACION_SESION_SEGUNDOS + VENTANA_TECNICA_CIERRE_SEGUNDOS
     },
     pages: {
         signIn: RUTA_LOGIN,
@@ -85,6 +86,15 @@ export const authConfig = {
                 return true;
             }
 
+            if (auth?.cierrePendiente === true) {
+                return Response.redirect(
+                    new URL(
+                        `${RUTA_LOGIN}?error=${CODIGO_CIERRE_SESION.DURACION_MAXIMA}`,
+                        request.nextUrl
+                    )
+                );
+            }
+
             if (esRutaPublica) {
                 if (tieneSesion) {
                     return Response.redirect(new URL(RUTA_INICIO, request.nextUrl));
@@ -108,7 +118,9 @@ function crearTokenCierrePendiente<T extends {
         token.idUser.length === 0 ||
         typeof token.sesionId !== "string" ||
         token.sesionId.length === 0 ||
-        typeof token.sesionExpiraEnMs !== "number"
+        typeof token.sesionExpiraEnMs !== "number" ||
+        !Number.isFinite(token.sesionExpiraEnMs) ||
+        Date.now() >= token.sesionExpiraEnMs + VENTANA_TECNICA_CIERRE_SEGUNDOS * 1_000
     ) {
         return null;
     }

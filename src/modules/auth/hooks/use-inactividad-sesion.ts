@@ -207,6 +207,7 @@ export function useInactividadSesion(
 
                     if (
                         resultado?.estado === "cerrada" &&
+                        resultado.revocacion === "propia" &&
                         cierreDifusionSolicitadaRef.current &&
                         !cierreDifundidoRef.current
                     ) {

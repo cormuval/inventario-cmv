@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+// @vitest-environment node
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { decode, encode } from "@auth/core/jwt";
 
 const { authMock, nextAuthOptions, persistentMocks, prismaMock } = vi.hoisted(() => ({
     authMock: vi.fn(),
@@ -34,6 +37,8 @@ import {
     obtenerMotivoCierreSesion,
     requireSessionUser
 } from "@/shared/lib/auth";
+import { DURACION_SESION_SEGUNDOS } from "@/config/auth";
+import { authConfig } from "@/auth.config";
 
 interface AuthCallbacks {
     jwt: (argumentos: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
@@ -84,6 +89,10 @@ describe("integración de inactividad con Auth.js", () => {
         prismaMock.usuario.findUnique.mockResolvedValue(usuarioActivo);
         persistentMocks.crearSesionPersistente.mockResolvedValue(sesionPersistente);
         persistentMocks.validarYRenovarSesion.mockResolvedValue(sesionPersistente);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
     });
 
     it("crea una sesión persistente inicial y copia su id al JWT", async () => {
@@ -145,6 +154,53 @@ describe("integración de inactividad con Auth.js", () => {
             email: usuarioActivo.email,
             rol: usuarioActivo.rolId
         });
+    });
+
+    it("mantiene el JWT decodificable solo durante la ventana técnica posterior a las 8 horas", async () => {
+        const ventanaTecnicaSegundos = 5 * 60;
+        const secreto = "secreto-de-prueba-para-auth-js";
+        const expiraEnMs = AHORA.getTime();
+        expect(authConfig.session.maxAge).toBe(8 * 60 * 60 + ventanaTecnicaSegundos);
+
+        vi.useFakeTimers({ now: expiraEnMs - DURACION_SESION_SEGUNDOS * 1_000 });
+        const jwt = await encode({
+            token: {
+                idUser: usuarioActivo.id,
+                sesionId: sesionPersistente.id,
+                sesionExpiraEnMs: expiraEnMs
+            },
+            secret: secreto,
+            salt: "authjs.session-token",
+            maxAge: (authConfig.session as { maxAge: number }).maxAge
+        });
+
+        vi.setSystemTime(expiraEnMs + (ventanaTecnicaSegundos - 30) * 1_000);
+        const decodificado = await decode({
+            token: jwt,
+            secret: secreto,
+            salt: "authjs.session-token"
+        });
+
+        expect(decodificado).not.toBeNull();
+        await expect(callbacks().jwt({ token: decodificado ?? {} })).resolves.toMatchObject({
+            idUser: usuarioActivo.id,
+            sesionId: sesionPersistente.id,
+            cierrePendiente: true
+        });
+
+        vi.setSystemTime(expiraEnMs + (ventanaTecnicaSegundos + 30) * 1_000);
+        await expect(
+            decode({ token: jwt, secret: secreto, salt: "authjs.session-token" })
+        ).rejects.toThrow(/exp/);
+        await expect(
+            callbacks().jwt({
+                token: {
+                    idUser: usuarioActivo.id,
+                    sesionId: sesionPersistente.id,
+                    sesionExpiraEnMs: expiraEnMs
+                }
+            })
+        ).resolves.toBeNull();
     });
 
     it("completa la marca absoluta de un JWT legado desde la sesión persistente", async () => {

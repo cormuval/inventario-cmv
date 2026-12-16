@@ -78,3 +78,45 @@ existente del menú.
 ## Commit
 
 `corregir cierre automático confirmado y difundido`.
+
+## Correcciones de revisión: concurrencia y ventana técnica
+
+- El resultado cerrado de `cerrarSesionPorExpiracion` ahora distingue
+  `revocacion: "propia"` (esta solicitud ganó la guarda atómica) de
+  `revocacion: "previa"` (la expiración ya estaba confirmada). El controlador
+  solo difunde cuando la confirmación es propia; una segunda pestaña conserva
+  el motivo, cierra y navega sin publicar un duplicado.
+- Se agregó una prueba con dos pestañas concurrentes: la primera recibe una
+  confirmación propia, la segunda una respuesta cerrada previa y el canal
+  recibe exactamente una difusión. El retry conserva la intención y sigue
+  cerrando cuando vuelve a obtener una confirmación propia.
+- Auth.js conserva el JWT criptográfico durante una ventana técnica de cinco
+  minutos (`session.maxAge = 8h + 5m`). El plazo de negocio sigue siendo
+  exactamente ocho horas mediante `sesionExpiraEnMs`; después del máximo solo
+  se conserva la identidad mínima de cierre y fuera de la ventana el callback
+  devuelve `null`. El middleware redirige una identidad pendiente al login con
+  `sesion_duracion_maxima`. La prueba usa el `encode/decode` real de
+  `@auth/core/jwt` y verifica aceptación dentro de la ventana y rechazo fuera.
+
+### TDD de la corrección
+
+```text
+RED: 8 fallas en las pruebas enfocadas; la acción no distinguía la revocación
+propia, ambas pestañas difundían, el JWT estándar expiraba justo a las 8 horas
+y authorized devolvía false sin el motivo de duración máxima.
+GREEN: 4 archivos, 69 pruebas PASS.
+```
+
+## Verificación de la corrección
+
+| Comando | Resultado |
+| --- | --- |
+| `npx.cmd vitest run src/__tests__/auth-inactividad-actions.test.ts src/__tests__/control-inactividad-sesion.test.tsx src/__tests__/auth-config-sesion.test.ts src/__tests__/auth-inactividad.test.ts` | PASS: 4 archivos, 69 pruebas. |
+| `npm.cmd test` | PASS: 100 archivos, 770 pruebas. |
+| `npx.cmd tsc --noEmit --incremental false` | PASS, sin errores TypeScript. |
+| `npm.cmd run build` | PASS: compilación, tipos, páginas estáticas y trazas. |
+| `git diff --check` | PASS, sin errores de espacios. |
+
+## Commit de la corrección
+
+`corregir-concurrencia-y-ventana-tecnica-del-cierre`.
