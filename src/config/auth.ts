@@ -45,7 +45,8 @@ export const INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS = 60;
 /** Códigos allow-list para redirigir al login después del cierre de sesión. */
 export const CODIGO_CIERRE_SESION = {
     INACTIVIDAD: "sesion_inactividad",
-    DURACION_MAXIMA: "sesion_duracion_maxima"
+    DURACION_MAXIMA: "sesion_duracion_maxima",
+    INVALIDA: "sesion_invalida"
 } as const;
 
 export type CodigoCierreSesion = (typeof CODIGO_CIERRE_SESION)[keyof typeof CODIGO_CIERRE_SESION];

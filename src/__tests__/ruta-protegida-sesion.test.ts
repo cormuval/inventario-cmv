@@ -38,11 +38,11 @@ describe("guard de rutas protegidas", () => {
         expect(redirectMock).toHaveBeenCalledWith("/auth/login?error=sesion_inactividad");
     });
 
-    it("redirige sin motivo para un token legado o una sesión sin clasificación de cierre", async () => {
+    it("redirige con un código seguro para un token legado o una sesión sin clasificación de cierre", async () => {
         contextoMock.mockResolvedValue(null);
 
         await requireRouteSessionUser();
 
-        expect(redirectMock).toHaveBeenCalledWith("/auth/login");
+        expect(redirectMock).toHaveBeenCalledWith("/auth/login?error=sesion_invalida");
     });
 });

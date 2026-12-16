@@ -10,7 +10,9 @@ const MENSAJE_CIERRE_SESION: Record<string, string> = {
     [CODIGO_CIERRE_SESION.INACTIVIDAD]:
         "Tu sesión se cerró por inactividad. Vuelve a iniciar sesión para continuar.",
     [CODIGO_CIERRE_SESION.DURACION_MAXIMA]:
-        "Tu sesión alcanzó su duración máxima. Vuelve a iniciar sesión para continuar."
+        "Tu sesión alcanzó su duración máxima. Vuelve a iniciar sesión para continuar.",
+    [CODIGO_CIERRE_SESION.INVALIDA]:
+        "Tu sesión ya no es válida. Vuelve a iniciar sesión para continuar."
 };
 
 /** Errores propios de NextAuth que pueden llegar como query param al login. */

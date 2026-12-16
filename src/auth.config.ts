@@ -5,6 +5,7 @@ import Google from "next-auth/providers/google";
 import {
     DOMINIO_INSTITUCIONAL,
     DURACION_SESION_SEGUNDOS,
+    CODIGO_CIERRE_SESION,
     RUTA_INICIO,
     RUTA_LOGIN,
     RUTAS_PUBLICAS
@@ -44,6 +45,16 @@ export const authConfig = {
             const esRutaPublica = RUTAS_PUBLICAS.some(
                 (ruta) => pathname === ruta || pathname.startsWith(`${ruta}/`)
             );
+            const codigo = request.nextUrl.searchParams.get("error");
+            const esReautenticacionPorCierre =
+                pathname === RUTA_LOGIN &&
+                Object.values(CODIGO_CIERRE_SESION).includes(
+                    codigo as (typeof CODIGO_CIERRE_SESION)[keyof typeof CODIGO_CIERRE_SESION]
+                );
+
+            if (esReautenticacionPorCierre) {
+                return true;
+            }
 
             if (esRutaPublica) {
                 if (tieneSesion) {
