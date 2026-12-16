@@ -127,6 +127,31 @@ describe("ControlInactividadSesion", () => {
         expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     });
 
+    it("adopta el nuevo vencimiento confirmado y no cierra en el vencimiento anterior", async () => {
+        const nuevoVencimiento = AHORA + 60 * 60 * 1_000;
+        registrarActividadMock.mockImplementationOnce(async () => ({
+            servidorAhoraMs: Date.now(),
+            ultimaActividadMs: Date.now(),
+            inactividadExpiraEnMs: nuevoVencimiento,
+            absolutaExpiraEnMs: AHORA + OCHO_HORAS
+        }));
+        render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
+
+        fireEvent.click(document.body);
+        await flushPromises();
+        act(() => {
+            vi.advanceTimersByTime(INACTIVIDAD);
+        });
+        await flushPromises();
+
+        expect(cerrarExpiracionMock).not.toHaveBeenCalled();
+        act(() => {
+            vi.advanceTimersByTime(30 * 60 * 1_000);
+        });
+        await flushPromises();
+        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad");
+    });
+
     it("renueva una vez por minuto con click, teclado y navegación, pero ignora mouse y scroll", async () => {
         const { rerender } = render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
 
@@ -158,6 +183,8 @@ describe("ControlInactividadSesion", () => {
     });
 
     it("cierra exactamente al vencer, con el motivo calculado, sin conservar formularios", async () => {
+        vi.stubGlobal("BroadcastChannel", undefined);
+        const setItem = vi.spyOn(Storage.prototype, "setItem");
         render(
             <>
                 <ControlInactividadSesion estadoInicial={estadoInicial()} />
@@ -172,7 +199,17 @@ describe("ControlInactividadSesion", () => {
 
         expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
         expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad");
-        expect(screen.queryByDisplayValue("no guardar")).toBeInTheDocument();
+        const cargas = setItem.mock.calls
+            .filter(([clave]) => clave === "inventario-aps-inactividad-v1")
+            .map(([, valor]) => JSON.parse(valor));
+        expect(cargas).toEqual([
+            {
+                version: 1,
+                tipo: "cierre",
+                motivo: "inactividad"
+            }
+        ]);
+        expect(JSON.stringify(cargas)).not.toContain("no guardar");
     });
 
     it("no mueve el plazo si la renovación falla", async () => {
@@ -189,30 +226,146 @@ describe("ControlInactividadSesion", () => {
         expect(screen.getByRole("alertdialog")).toBeInTheDocument();
     });
 
-    it("sincroniza renovaciones y cierres entre pestañas por BroadcastChannel", async () => {
-        const primera = render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
-        const segunda = render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
+    it("mantiene el plazo anterior si la renovación falla y cierra al vencimiento confirmado", async () => {
+        registrarActividadMock.mockRejectedValueOnce(new Error("sin red"));
+        render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
 
         fireEvent.click(document.body);
         await flushPromises();
-        expect(CanalFalso.instancias.some((canal) => canal.postMessage.mock.calls.length > 0)).toBe(true);
-        expect(CanalFalso.instancias[0]?.postMessage).toHaveBeenCalledWith(
-            expect.objectContaining({ version: 1, tipo: "renovacion" })
-        );
-
         act(() => {
-            vi.advanceTimersByTime(25 * 60 * 1_000);
+            vi.advanceTimersByTime(INACTIVIDAD);
         });
-        expect(screen.getAllByRole("alertdialog")).toHaveLength(2);
-
-        CanalFalso.instancias[0]?.onmessage?.({
-            data: { version: 1, tipo: "cierre", motivo: "inactividad" }
-        } as MessageEvent<MensajeCanal>);
         await flushPromises();
 
         expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad");
-        primera.unmount();
-        segunda.unmount();
+    });
+
+    it("mantiene visible el cierre automático y reintenta tras un rechazo", async () => {
+        cerrarExpiracionMock.mockRejectedValueOnce(new Error("sin red")).mockResolvedValueOnce(undefined);
+        render(
+            <ControlInactividadSesion
+                estadoInicial={estadoInicial({ inactividadExpiraEnMs: AHORA + 1_000 })}
+            />
+        );
+
+        act(() => {
+            vi.advanceTimersByTime(1_000);
+        });
+        await flushPromises();
+        expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+
+        act(() => {
+            vi.advanceTimersByTime(1_000);
+        });
+        await flushPromises();
+        expect(cerrarExpiracionMock).toHaveBeenCalledTimes(2);
+        expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
+
+    it("no duplica el cierre automático mientras la acción está in-flight", async () => {
+        let resolver: (() => void) | undefined;
+        cerrarExpiracionMock.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    resolver = resolve;
+                })
+        );
+        render(
+            <ControlInactividadSesion
+                estadoInicial={estadoInicial({ inactividadExpiraEnMs: AHORA + 1_000 })}
+            />
+        );
+
+        act(() => {
+            vi.advanceTimersByTime(1_000);
+            vi.advanceTimersByTime(10_000);
+        });
+        expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
+        resolver?.();
+        await flushPromises();
+    });
+
+    it("permite reintentar el cierre manual después de un rechazo", async () => {
+        cerrarSesionMock.mockRejectedValueOnce(new Error("sin red")).mockResolvedValueOnce(undefined);
+        render(
+            <ControlInactividadSesion
+                estadoInicial={estadoInicial()}
+            />
+        );
+        act(() => {
+            vi.advanceTimersByTime(25 * 60 * 1_000);
+        });
+
+        const cerrar = screen.getByRole("button", { name: "Cerrar sesión" });
+        fireEvent.click(cerrar);
+        await flushPromises();
+        expect(cerrarSesionMock).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole("button", { name: "Reintentar cierre" }));
+        await flushPromises();
+        expect(cerrarSesionMock).toHaveBeenCalledTimes(2);
+        expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
+
+    it("sincroniza renovaciones y cierres entre pestañas por BroadcastChannel", async () => {
+        render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
+        const nuevoVencimiento = AHORA + 60 * 60 * 1_000;
+        act(() => {
+            CanalFalso.instancias[0]?.onmessage?.({
+                data: {
+                    version: 1,
+                    tipo: "renovacion",
+                    estado: estadoInicial({
+                        servidorAhoraMs: AHORA,
+                        ultimaActividadMs: AHORA + 30 * 60 * 1_000,
+                        inactividadExpiraEnMs: nuevoVencimiento
+                    })
+                }
+            } as MessageEvent<MensajeCanal>);
+        });
+
+        act(() => {
+            vi.advanceTimersByTime(INACTIVIDAD);
+        });
+        expect(cerrarExpiracionMock).not.toHaveBeenCalled();
+        act(() => {
+            vi.advanceTimersByTime(30 * 60 * 1_000);
+        });
+        await flushPromises();
+        expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
+
+        act(() => {
+            CanalFalso.instancias[0]?.onmessage?.({
+                data: { version: 1, tipo: "cierre", motivo: "inactividad" }
+            } as MessageEvent<MensajeCanal>);
+        });
+        await flushPromises();
+        expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("usa el fallback storage para recibir renovaciones sin BroadcastChannel", async () => {
+        vi.stubGlobal("BroadcastChannel", undefined);
+        render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
+        const nuevoVencimiento = AHORA + 60 * 60 * 1_000;
+        act(() => {
+            window.dispatchEvent(
+                new StorageEvent("storage", {
+                    key: "inventario-aps-inactividad-v1",
+                    newValue: JSON.stringify({
+                        version: 1,
+                        tipo: "renovacion",
+                        estado: estadoInicial({ inactividadExpiraEnMs: nuevoVencimiento })
+                    })
+                })
+            );
+        });
+
+        act(() => {
+            vi.advanceTimersByTime(INACTIVIDAD);
+        });
+        expect(cerrarExpiracionMock).not.toHaveBeenCalled();
     });
 
     it("mantiene el máximo absoluto y usa el copy de duración máxima", async () => {
@@ -267,5 +420,52 @@ describe("ControlInactividadSesion", () => {
         await flushPromises();
         expect(screen.getByRole("alertdialog")).toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Cerrar sesión" })).toBeEnabled();
+    });
+
+    it("atrapa Tab y Shift+Tab entre los dos controles del diálogo", () => {
+        render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
+        act(() => {
+            vi.advanceTimersByTime(25 * 60 * 1_000);
+        });
+
+        const dialogo = screen.getByRole("alertdialog");
+        const cerrar = screen.getByRole("button", { name: "Cerrar sesión" });
+        const continuar = screen.getByRole("button", { name: "Seguir conectado" });
+        continuar.focus();
+        fireEvent.keyDown(dialogo, { key: "Tab" });
+        expect(cerrar).toHaveFocus();
+        fireEvent.keyDown(dialogo, { key: "Tab", shiftKey: true });
+        expect(continuar).toHaveFocus();
+    });
+
+    it("ignora una respuesta tardía de renovación después de comenzar el cierre", async () => {
+        let resolver: ((value: EstadoActividadCliente) => void) | undefined;
+        registrarActividadMock.mockImplementationOnce(
+            () =>
+                new Promise<EstadoActividadCliente>((resolve) => {
+                    resolver = resolve;
+                })
+        );
+        render(<ControlInactividadSesion estadoInicial={estadoInicial({ inactividadExpiraEnMs: AHORA + 1_000 })} />);
+        fireEvent.click(document.body);
+        await flushPromises();
+        act(() => {
+            vi.advanceTimersByTime(1_000);
+        });
+        await flushPromises();
+        expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
+        resolver?.(estadoInicial({ inactividadExpiraEnMs: AHORA + 60 * 60 * 1_000 }));
+        await flushPromises();
+        expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("limpia listeners, canal y timers al desmontar", async () => {
+        const { unmount } = render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
+        const canal = CanalFalso.instancias[0];
+        unmount();
+        fireEvent.click(document.body);
+        await flushPromises();
+        expect(registrarActividadMock).not.toHaveBeenCalled();
+        expect(canal?.close).toHaveBeenCalledTimes(1);
     });
 });

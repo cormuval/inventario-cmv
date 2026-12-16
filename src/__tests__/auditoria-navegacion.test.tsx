@@ -11,6 +11,13 @@ vi.mock("@/modules/auth/actions/auth.action", () => ({
     cerrarSesion: vi.fn()
 }));
 
+const estadoActividad = {
+    servidorAhoraMs: Date.now(),
+    ultimaActividadMs: Date.now(),
+    inactividadExpiraEnMs: Date.now() + 1_800_000,
+    absolutaExpiraEnMs: Date.now() + 28_800_000
+};
+
 describe("Acceso en Barra Lateral a Auditoría", () => {
     it("muestra el enlace a Auditoría únicamente para usuarios con rol R01", () => {
         const { rerender } = render(
@@ -24,6 +31,7 @@ describe("Acceso en Barra Lateral a Auditoría", () => {
                     bodegas: ["Bodega 1"],
                     imagen: null
                 }}
+                estadoActividad={estadoActividad}
             >
                 <div>Contenido</div>
             </AppSidebarShell>
@@ -43,6 +51,7 @@ describe("Acceso en Barra Lateral a Auditoría", () => {
                     bodegas: ["Bodega 1"],
                     imagen: null
                 }}
+                estadoActividad={estadoActividad}
             >
                 <div>Contenido</div>
             </AppSidebarShell>

@@ -19,6 +19,8 @@ import { calcularEstadoInactividad, type EstadoInactividad } from "@/modules/aut
 
 const INTERVALO_RENOVACION_MS = 60_000;
 const INTERVALO_RELOJ_MS = 1_000;
+const REINTENTO_CIERRE_MS = 1_000;
+const MAX_REINTENTOS_CIERRE = 3;
 const CANAL_INACTIVIDAD = "inventario-aps-inactividad";
 const CLAVE_STORAGE = "inventario-aps-inactividad-v1";
 
@@ -31,6 +33,9 @@ interface MensajeSincronizacion {
 
 export interface EstadoInactividadCliente extends EstadoInactividad {
     renovando: boolean;
+    cierreEnCurso: boolean;
+    cierreError: boolean;
+    cierreConfirmado: boolean;
     cerrarSesionManual: () => Promise<void>;
     seguirConectado: () => Promise<void>;
 }
@@ -79,12 +84,23 @@ export function useInactividadSesion(
     const [estado, setEstado] = useState<EstadoActividadCliente>(estadoInicial);
     const [marcaReloj, setMarcaReloj] = useState(0);
     const [renovando, setRenovando] = useState(false);
+    const [cierreEnCurso, setCierreEnCurso] = useState(false);
+    const [cierreError, setCierreError] = useState(false);
+    const [cierreConfirmado, setCierreConfirmado] = useState(false);
     const estadoRef = useRef(estadoInicial);
     const desfaseRelojRef = useRef(estadoInicial.servidorAhoraMs - Date.now());
     const ultimaRenovacionRef = useRef<number | null>(null);
     const renovacionEnCursoRef = useRef(false);
     const expiracionIniciadaRef = useRef(false);
     const cierreManualIniciadoRef = useRef(false);
+    const cierreEnCursoRef = useRef(false);
+    const cierreConfirmadoRef = useRef(false);
+    const cierreDifundidoRef = useRef(false);
+    const cierreReintentosRef = useRef(0);
+    const cierreReintentoTimerRef = useRef<number | null>(null);
+    const ejecutarCierreExpiracionRef = useRef<
+        (motivo: MotivoCierreSesion, difundir: boolean, reintentoAutomatico: boolean) => void
+    >(() => undefined);
     const montadoRef = useRef(false);
     const canalRef = useRef<BroadcastChannel | null>(null);
     const pathnameRef = useRef(pathname);
@@ -107,8 +123,12 @@ export function useInactividadSesion(
 
     const publicar = useCallback((mensaje: MensajeSincronizacion): void => {
         if (canalRef.current) {
-            canalRef.current.postMessage(mensaje);
-            return;
+            try {
+                canalRef.current.postMessage(mensaje);
+                return;
+            } catch {
+                // Un canal cerrado o bloqueado no debe interrumpir el cierre.
+            }
         }
 
         try {
@@ -119,21 +139,67 @@ export function useInactividadSesion(
         }
     }, []);
 
-    const cerrarPorExpiracion = useCallback(
-        (motivo: MotivoCierreSesion, difundir: boolean): void => {
-            if (expiracionIniciadaRef.current) {
+    const ejecutarCierreExpiracion = useCallback(
+        (motivo: MotivoCierreSesion, difundir: boolean, reintentoAutomatico: boolean): void => {
+            if (cierreConfirmadoRef.current || cierreEnCursoRef.current) {
                 return;
             }
 
             expiracionIniciadaRef.current = true;
+            if (cierreReintentoTimerRef.current !== null) {
+                window.clearTimeout(cierreReintentoTimerRef.current);
+                cierreReintentoTimerRef.current = null;
+            }
 
-            if (difundir) {
+            if (difundir && !cierreDifundidoRef.current) {
+                cierreDifundidoRef.current = true;
                 publicar({ version: 1, tipo: "cierre", motivo });
             }
 
-            void cerrarSesionPorExpiracion(motivo).catch(() => undefined);
+            cierreEnCursoRef.current = true;
+            setCierreEnCurso(true);
+            setCierreError(false);
+
+            void cerrarSesionPorExpiracion(motivo)
+                .then(() => {
+                    cierreEnCursoRef.current = false;
+                    cierreConfirmadoRef.current = true;
+                    if (montadoRef.current) {
+                        setCierreEnCurso(false);
+                        setCierreError(false);
+                        setCierreConfirmado(true);
+                    }
+                })
+                .catch(() => {
+                    cierreEnCursoRef.current = false;
+                    if (montadoRef.current) {
+                        setCierreEnCurso(false);
+                        setCierreError(true);
+                    }
+
+                    if (
+                        reintentoAutomatico &&
+                        montadoRef.current &&
+                        cierreReintentosRef.current < MAX_REINTENTOS_CIERRE
+                    ) {
+                        cierreReintentosRef.current += 1;
+                        cierreReintentoTimerRef.current = window.setTimeout(() => {
+                            cierreReintentoTimerRef.current = null;
+                            ejecutarCierreExpiracionRef.current(motivo, false, true);
+                        }, REINTENTO_CIERRE_MS);
+                    }
+                });
         },
         [publicar]
+    );
+
+    ejecutarCierreExpiracionRef.current = ejecutarCierreExpiracion;
+
+    const cerrarPorExpiracion = useCallback(
+        (motivo: MotivoCierreSesion, difundir: boolean): void => {
+            ejecutarCierreExpiracion(motivo, difundir, true);
+        },
+        [ejecutarCierreExpiracion]
     );
 
     const renovar = useCallback(
@@ -175,21 +241,48 @@ export function useInactividadSesion(
     );
 
     const cerrarSesionManual = useCallback(async (): Promise<void> => {
-        if (cierreManualIniciadoRef.current || expiracionIniciadaRef.current) {
+        if (cierreManualIniciadoRef.current || cierreEnCursoRef.current || cierreConfirmadoRef.current) {
             return;
         }
 
         cierreManualIniciadoRef.current = true;
         expiracionIniciadaRef.current = true;
-        publicar({
-            version: 1,
-            tipo: "cierre",
-            motivo:
-                estadoRef.current.absolutaExpiraEnMs < estadoRef.current.inactividadExpiraEnMs
-                    ? "duracion_maxima"
-                    : "inactividad"
-        });
-        await cerrarSesion().catch(() => undefined);
+        if (cierreReintentoTimerRef.current !== null) {
+            window.clearTimeout(cierreReintentoTimerRef.current);
+            cierreReintentoTimerRef.current = null;
+        }
+
+        const motivo =
+            estadoRef.current.absolutaExpiraEnMs < estadoRef.current.inactividadExpiraEnMs
+                ? "duracion_maxima"
+                : "inactividad";
+
+        if (!cierreDifundidoRef.current) {
+            cierreDifundidoRef.current = true;
+            publicar({ version: 1, tipo: "cierre", motivo });
+        }
+
+        cierreEnCursoRef.current = true;
+        setCierreEnCurso(true);
+        setCierreError(false);
+
+        try {
+            await cerrarSesion();
+            cierreConfirmadoRef.current = true;
+            if (montadoRef.current) {
+                setCierreEnCurso(false);
+                setCierreError(false);
+                setCierreConfirmado(true);
+            }
+        } catch {
+            if (montadoRef.current) {
+                setCierreEnCurso(false);
+                setCierreError(true);
+            }
+        } finally {
+            cierreEnCursoRef.current = false;
+            cierreManualIniciadoRef.current = false;
+        }
     }, [publicar]);
 
     const calculo = useMemo(
@@ -217,6 +310,10 @@ export function useInactividadSesion(
         return () => {
             montadoRef.current = false;
             window.clearInterval(intervalo);
+            if (cierreReintentoTimerRef.current !== null) {
+                window.clearTimeout(cierreReintentoTimerRef.current);
+                cierreReintentoTimerRef.current = null;
+            }
         };
     }, []);
 
@@ -236,7 +333,8 @@ export function useInactividadSesion(
                     if (
                         evento.data.tipo === "renovacion" &&
                         evento.data.estado &&
-                        !expiracionIniciadaRef.current
+                        !expiracionIniciadaRef.current &&
+                        !cierreConfirmadoRef.current
                     ) {
                         aplicarEstado(evento.data.estado);
                         return;
@@ -271,7 +369,12 @@ export function useInactividadSesion(
                     return;
                 }
 
-                if (mensaje.tipo === "renovacion" && mensaje.estado) {
+                if (
+                    mensaje.tipo === "renovacion" &&
+                    mensaje.estado &&
+                    !expiracionIniciadaRef.current &&
+                    !cierreConfirmadoRef.current
+                ) {
                     aplicarEstado(mensaje.estado);
                 } else if (mensaje.tipo === "cierre" && mensaje.motivo) {
                     cerrarPorExpiracion(mensaje.motivo, false);
@@ -317,6 +420,9 @@ export function useInactividadSesion(
     return {
         ...calculo,
         renovando,
+        cierreEnCurso,
+        cierreError,
+        cierreConfirmado,
         cerrarSesionManual,
         seguirConectado: () => renovar(true)
     };

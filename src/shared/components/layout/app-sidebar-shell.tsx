@@ -34,7 +34,7 @@ interface AppSidebarShellProps {
     children: ReactNode;
     profile: LayoutUserProfile;
     notificaciones?: NotificacionesPrestamoResultado;
-    estadoActividad?: EstadoActividadCliente;
+    estadoActividad: EstadoActividadCliente;
 }
 const STORAGE_KEY = "inventario-aps-sidebar-collapsed";
 
@@ -63,7 +63,7 @@ export function AppSidebarShell({ children, profile, notificaciones, estadoActiv
 
     return (
         <div className="min-h-screen bg-gradient-to-br from-background via-background to-accent/40 text-foreground">
-            {estadoActividad ? <ControlInactividadSesion estadoInicial={estadoActividad} /> : null}
+            <ControlInactividadSesion estadoInicial={estadoActividad} />
             <aside
                 className={cn(
                     "fixed inset-y-0 left-0 hidden border-r bg-card/95 shadow-sm backdrop-blur lg:flex lg:flex-col",

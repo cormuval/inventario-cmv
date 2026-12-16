@@ -6,7 +6,6 @@ import type { ReactNode } from "react";
 import { INACTIVIDAD_SESION_SEGUNDOS, RUTA_LOGIN } from "@/config/auth";
 
 // components
-import { ControlInactividadSesion } from "@/modules/auth/components/control-inactividad-sesion";
 import { AppSidebarShell, type LayoutUserProfile } from "@/shared/components/layout/app-sidebar-shell";
 
 // lib

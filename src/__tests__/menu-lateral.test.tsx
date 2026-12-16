@@ -17,6 +17,13 @@ function hrefs(rolId: string): string[] {
     return aplanarMenu(construirMenu(rolId)).map((item) => item.href);
 }
 
+const estadoActividad = {
+    servidorAhoraMs: Date.now(),
+    ultimaActividadMs: Date.now(),
+    inactividadExpiraEnMs: Date.now() + 1_800_000,
+    absolutaExpiraEnMs: Date.now() + 28_800_000
+};
+
 describe("construirMenu", () => {
     it("agrupa entrada y salida con sus subopciones para el Administrador", () => {
         const menu = construirMenu("R01");
@@ -76,6 +83,7 @@ describe("AppSidebarShell", () => {
                     bodegas: [],
                     imagen: null
                 }}
+                estadoActividad={estadoActividad}
             >
                 <div>Contenido</div>
             </AppSidebarShell>
