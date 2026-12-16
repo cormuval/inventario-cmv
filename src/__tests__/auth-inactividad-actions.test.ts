@@ -1,16 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { authMock, signOutMock, contextMock, revokeMock } = vi.hoisted(() => ({
+const { authMock, signOutMock, contextMock, revokeMock, readSessionMock, revokeExpiredMock } = vi.hoisted(() => ({
     authMock: vi.fn(),
     signOutMock: vi.fn(),
     contextMock: vi.fn(),
-    revokeMock: vi.fn()
+    revokeMock: vi.fn(),
+    readSessionMock: vi.fn(),
+    revokeExpiredMock: vi.fn()
 }));
 
 vi.mock("@/auth", () => ({ auth: authMock, signOut: signOutMock }));
 vi.mock("@/shared/lib/auth", () => ({ obtenerContextoSesion: contextMock }));
 vi.mock("@/modules/auth/lib/sesion-persistente", () => ({
-    revocarSesionPersistente: revokeMock
+    revocarSesionPersistente: revokeMock,
+    obtenerSesionPersistente: readSessionMock,
+    revocarSesionPersistenteSiExpirada: revokeExpiredMock
 }));
 
 import {
@@ -40,6 +44,14 @@ describe("acciones de inactividad de sesión", () => {
             sesionId: "sesion-1"
         });
         revokeMock.mockResolvedValue(undefined);
+        readSessionMock.mockResolvedValue({
+            id: "sesion-1",
+            usuarioId: "usuario-1",
+            ultimaActividad: ULTIMA_ACTIVIDAD,
+            expiraEn: EXPIRACION_ABSOLUTA,
+            revocadaEn: null
+        });
+        revokeExpiredMock.mockResolvedValue(true);
         signOutMock.mockResolvedValue(undefined);
     });
 
@@ -77,10 +89,76 @@ describe("acciones de inactividad de sesión", () => {
         expect(orden).toEqual(["revocar", "signOut"]);
     });
 
-    it("revoca una sesión expirada usando la identidad JWT antes de redirigir", async () => {
+    it("devuelve el estado fresco y cancela el cierre si otra pestaña renovó la sesión", async () => {
+        await expect(cerrarSesionPorExpiracion("inactividad")).resolves.toEqual({
+            estado: "activa",
+            estadoActividad: {
+                servidorAhoraMs: new Date("2026-12-16T12:05:00.000Z").getTime(),
+                ultimaActividadMs: ULTIMA_ACTIVIDAD.getTime(),
+                inactividadExpiraEnMs: new Date("2026-12-16T12:30:00.000Z").getTime(),
+                absolutaExpiraEnMs: EXPIRACION_ABSOLUTA.getTime()
+            }
+        });
+
+        expect(revokeExpiredMock).not.toHaveBeenCalled();
+        expect(signOutMock).not.toHaveBeenCalled();
+    });
+
+    it("deriva duración máxima en servidor y revoca solo después de confirmar el vencimiento", async () => {
+        readSessionMock.mockResolvedValueOnce({
+            id: "sesion-1",
+            usuarioId: "usuario-1",
+            ultimaActividad: ULTIMA_ACTIVIDAD,
+            expiraEn: new Date("2026-12-16T12:04:59.000Z"),
+            revocadaEn: null
+        });
+
+        await expect(cerrarSesionPorExpiracion("inactividad")).resolves.toEqual({
+            estado: "cerrada",
+            motivo: "duracion_maxima"
+        });
+
+        expect(revokeExpiredMock).toHaveBeenCalledWith(
+            "sesion-1",
+            "usuario-1",
+            expect.any(Date)
+        );
+        expect(signOutMock).toHaveBeenCalledWith({
+            redirectTo: "/auth/login?error=sesion_duracion_maxima"
+        });
+    });
+
+    it("revoca una sesión inactiva aunque el cliente haya enviado el motivo equivocado", async () => {
+        readSessionMock.mockResolvedValueOnce({
+            id: "sesion-1",
+            usuarioId: "usuario-1",
+            ultimaActividad: new Date("2026-12-16T11:34:59.000Z"),
+            expiraEn: EXPIRACION_ABSOLUTA,
+            revocadaEn: null
+        });
+
+        await expect(cerrarSesionPorExpiracion("duracion_maxima")).resolves.toEqual({
+            estado: "cerrada",
+            motivo: "inactividad"
+        });
+
+        expect(signOutMock).toHaveBeenCalledWith({
+            redirectTo: "/auth/login?error=sesion_inactividad"
+        });
+    });
+
+    it("usa la identidad JWT al cerrar una sesión ya vencida", async () => {
+        readSessionMock.mockResolvedValueOnce({
+            id: "sesion-1",
+            usuarioId: "usuario-1",
+            ultimaActividad: new Date("2026-12-16T11:34:59.000Z"),
+            expiraEn: EXPIRACION_ABSOLUTA,
+            revocadaEn: null
+        });
         const orden: string[] = [];
-        revokeMock.mockImplementation(async () => {
+        revokeExpiredMock.mockImplementation(async () => {
             orden.push("revocar");
+            return true;
         });
         signOutMock.mockImplementation(async () => {
             orden.push("signOut");
@@ -89,7 +167,7 @@ describe("acciones de inactividad de sesión", () => {
         await cerrarSesionPorExpiracion("inactividad");
 
         expect(contextMock).not.toHaveBeenCalled();
-        expect(revokeMock).toHaveBeenCalledWith("sesion-1", "usuario-1");
+        expect(revokeExpiredMock).toHaveBeenCalledWith("sesion-1", "usuario-1", expect.any(Date));
         expect(signOutMock).toHaveBeenCalledWith({
             redirectTo: "/auth/login?error=sesion_inactividad"
         });
@@ -105,6 +183,14 @@ describe("acciones de inactividad de sesión", () => {
     });
 
     it("usa un código distinto para duración máxima aunque la inactividad también venció", async () => {
+        readSessionMock.mockResolvedValueOnce({
+            id: "sesion-1",
+            usuarioId: "usuario-1",
+            ultimaActividad: ULTIMA_ACTIVIDAD,
+            expiraEn: new Date("2026-12-16T12:04:59.000Z"),
+            revocadaEn: null
+        });
+
         await cerrarSesionPorExpiracion("duracion_maxima");
 
         expect(signOutMock).toHaveBeenCalledWith({

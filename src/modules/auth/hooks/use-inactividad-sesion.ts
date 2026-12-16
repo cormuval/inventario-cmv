@@ -110,14 +110,19 @@ export function useInactividadSesion(
     const pathnameRef = useRef(pathname);
 
     const aplicarEstado = useCallback((siguiente: EstadoActividadCliente): EstadoActividadCliente => {
-        if (siguiente.ultimaActividadMs < estadoRef.current.ultimaActividadMs) {
-            return estadoRef.current;
+        const estadoActual = estadoRef.current;
+        if (
+            siguiente.ultimaActividadMs < estadoActual.ultimaActividadMs ||
+            (siguiente.ultimaActividadMs === estadoActual.ultimaActividadMs &&
+                siguiente.servidorAhoraMs < estadoActual.servidorAhoraMs)
+        ) {
+            return estadoActual;
         }
 
         const estadoConfirmado: EstadoActividadCliente = {
             ...siguiente,
             absolutaExpiraEnMs: Math.min(
-                estadoRef.current.absolutaExpiraEnMs,
+                estadoActual.absolutaExpiraEnMs,
                 siguiente.absolutaExpiraEnMs
             )
         };
@@ -159,17 +164,38 @@ export function useInactividadSesion(
                 cierreReintentoTimerRef.current = null;
             }
 
-            if (difundir && !cierreDifundidoRef.current) {
-                cierreDifundidoRef.current = true;
-                publicar({ version: 1, tipo: "cierre", motivo });
-            }
-
             cierreEnCursoRef.current = true;
             setCierreEnCurso(true);
             setCierreError(false);
 
             void cerrarSesionPorExpiracion(motivo)
-                .then(() => {
+                .then((resultado) => {
+                    if (resultado?.estado === "activa") {
+                        const estadoFresco = aplicarEstado(resultado.estadoActividad);
+                        expiracionIniciadaRef.current = false;
+                        cierreDifundidoRef.current = false;
+                        cierreReintentosRef.current = 0;
+                        cierreEnCursoRef.current = false;
+                        if (montadoRef.current) {
+                            setEstado(estadoFresco);
+                            setCierreEnCurso(false);
+                            setCierreError(false);
+                        }
+                        return;
+                    }
+
+                    const motivoConfirmado =
+                        resultado?.estado === "cerrada" ? resultado.motivo : motivo;
+
+                    if (
+                        resultado?.estado === "cerrada" &&
+                        difundir &&
+                        !cierreDifundidoRef.current
+                    ) {
+                        cierreDifundidoRef.current = true;
+                        publicar({ version: 1, tipo: "cierre", motivo: motivoConfirmado });
+                    }
+
                     cierreEnCursoRef.current = false;
                     cierreConfirmadoRef.current = true;
                     if (montadoRef.current) {
@@ -198,7 +224,7 @@ export function useInactividadSesion(
                     }
                 });
         },
-        [publicar]
+        [aplicarEstado, publicar]
     );
 
     ejecutarCierreExpiracionRef.current = ejecutarCierreExpiracion;

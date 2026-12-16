@@ -150,6 +150,9 @@ describe("integración de inactividad con Auth.js", () => {
         });
 
         expect(persistentMocks.crearSesionPersistente).not.toHaveBeenCalled();
+        if (!token) {
+            throw new Error("El callback JWT no debía invalidar una sesión vigente.");
+        }
         expect(token.sesionId).toBe(sesionPersistente.id);
     });
 

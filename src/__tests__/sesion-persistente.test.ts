@@ -4,7 +4,9 @@ import { DURACION_SESION_SEGUNDOS, INACTIVIDAD_SESION_SEGUNDOS, INTERVALO_REGIST
 import { prisma } from "@/shared/lib/prisma";
 import {
     crearSesionPersistente,
+    obtenerSesionPersistente,
     revocarSesionPersistente,
+    revocarSesionPersistenteSiExpirada,
     validarYRenovarSesion
 } from "@/modules/auth/lib/sesion-persistente";
 
@@ -80,6 +82,61 @@ describe("sesiones persistentes individuales", () => {
             ultimaActividad: AHORA,
             expiraEn: creada.expiraEn
         });
+    });
+
+    it("lee el estado completo sin renovarlo para confirmar una expiración", async () => {
+        const sesion = crearSesionMock();
+        vi.mocked(prisma.sesionUsuario.findUnique).mockResolvedValue(sesion as never);
+
+        await expect(obtenerSesionPersistente(SESION_ID)).resolves.toEqual({
+            id: sesion.id,
+            usuarioId: sesion.usuarioId,
+            ultimaActividad: sesion.ultimaActividad,
+            expiraEn: sesion.expiraEn,
+            revocadaEn: sesion.revocadaEn
+        });
+        expect(prisma.sesionUsuario.findUnique).toHaveBeenCalledWith({
+            where: { id: SESION_ID },
+            select: {
+                id: true,
+                usuarioId: true,
+                ultimaActividad: true,
+                expiraEn: true,
+                revocadaEn: true
+            }
+        });
+    });
+
+    it("revoca solo cuando la guarda atómica confirma inactividad o expiración", async () => {
+        const updateMany = vi.fn().mockResolvedValue({ count: 0 });
+
+        vi.mocked(prisma.sesionUsuario.updateMany).mockImplementation(updateMany);
+
+        await expect(
+            revocarSesionPersistenteSiExpirada(SESION_ID, USUARIO_ID, AHORA)
+        ).resolves.toBe(false);
+
+        expect(updateMany).toHaveBeenCalledWith({
+            where: {
+                id: SESION_ID,
+                usuarioId: USUARIO_ID,
+                revocadaEn: null,
+                OR: [
+                    { expiraEn: { lte: AHORA } },
+                    {
+                        ultimaActividad: {
+                            lte: new Date(AHORA.getTime() - INACTIVIDAD_SESION_SEGUNDOS * 1_000)
+                        }
+                    }
+                ]
+            },
+            data: { revocadaEn: AHORA }
+        });
+
+        updateMany.mockResolvedValue({ count: 1 });
+        await expect(
+            revocarSesionPersistenteSiExpirada(SESION_ID, USUARIO_ID, AHORA)
+        ).resolves.toBe(true);
     });
 
     it("renueva una sesión válida cuando han pasado al menos sesenta segundos", async () => {

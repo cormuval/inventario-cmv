@@ -73,6 +73,18 @@ describe("utilidades de inactividad de sesión", () => {
         expect(estado.restanteSegundos).toBe(0);
     });
 
+    it("elige duración máxima cuando ambos vencimientos ocurren en el mismo instante", () => {
+        const ahoraMs = 4_000_000;
+
+        const estado = calcularEstadoInactividad({
+            ahoraMs,
+            ultimaActividadMs: ahoraMs - INACTIVIDAD_SESION_SEGUNDOS * 1_000,
+            expiracionAbsolutaMs: ahoraMs
+        });
+
+        expect(estado.motivoVencimiento).toBe("duracion_maxima");
+    });
+
     it("reconoce click, keydown y navegación como actividad significativa", () => {
         expect(esEventoActividadSignificativa("click")).toBe(true);
         expect(esEventoActividadSignificativa("keydown")).toBe(true);

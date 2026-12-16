@@ -10,7 +10,12 @@ import {
 
 // lib
 import { auth, signIn, signOut } from "@/auth";
-import { revocarSesionPersistente } from "@/modules/auth/lib/sesion-persistente";
+import {
+    obtenerSesionPersistente,
+    revocarSesionPersistente,
+    revocarSesionPersistenteSiExpirada,
+    type EstadoSesionPersistenteCompleto
+} from "@/modules/auth/lib/sesion-persistente";
 import { obtenerContextoSesion } from "@/shared/lib/auth";
 
 // types
@@ -25,6 +30,11 @@ export interface EstadoActividadCliente {
     absolutaExpiraEnMs: number;
 }
 
+export type ResultadoCierreSesionPorExpiracion =
+    | { estado: "activa"; estadoActividad: EstadoActividadCliente }
+    | { estado: "cerrada"; motivo: MotivoCierreSesion }
+    | { estado: "invalida" };
+
 const ERROR_SESION_NO_VALIDA =
     "Sesion no valida. Vuelve a iniciar sesion con tu cuenta institucional.";
 
@@ -32,6 +42,46 @@ const CODIGOS_POR_MOTIVO: Record<MotivoCierreSesion, string> = {
     inactividad: CODIGO_CIERRE_SESION.INACTIVIDAD,
     duracion_maxima: CODIGO_CIERRE_SESION.DURACION_MAXIMA
 };
+
+function obtenerMotivoVencimiento(
+    sesion: EstadoSesionPersistenteCompleto,
+    ahoraMs: number
+): MotivoCierreSesion | null {
+    if (sesion.expiraEn.getTime() <= ahoraMs) {
+        return "duracion_maxima";
+    }
+
+    if (
+        sesion.ultimaActividad.getTime() <=
+        ahoraMs - INACTIVIDAD_SESION_SEGUNDOS * 1_000
+    ) {
+        return "inactividad";
+    }
+
+    return null;
+}
+
+function estaActiva(sesion: EstadoSesionPersistenteCompleto, ahoraMs: number): boolean {
+    return (
+        sesion.revocadaEn === null &&
+        obtenerMotivoVencimiento(sesion, ahoraMs) === null
+    );
+}
+
+function crearEstadoActividad(
+    sesion: EstadoSesionPersistenteCompleto,
+    servidorAhoraMs: number
+): EstadoActividadCliente {
+    const ultimaActividadMs = sesion.ultimaActividad.getTime();
+
+    return {
+        servidorAhoraMs,
+        ultimaActividadMs,
+        inactividadExpiraEnMs:
+            ultimaActividadMs + INACTIVIDAD_SESION_SEGUNDOS * 1_000,
+        absolutaExpiraEnMs: sesion.expiraEn.getTime()
+    };
+}
 
 function tieneIdentidadSesion(
     session: Session | null
@@ -89,16 +139,64 @@ export async function registrarActividadSesion(): Promise<EstadoActividadCliente
 /** Revoca y cierra una sesión por uno de los dos motivos permitidos. */
 export async function cerrarSesionPorExpiracion(
     motivo: MotivoCierreSesion
-): Promise<void> {
+): Promise<ResultadoCierreSesionPorExpiracion> {
     if (motivo !== "inactividad" && motivo !== "duracion_maxima") {
         throw new Error("Motivo de cierre de sesión no válido.");
     }
 
-    try {
-        await revocarSesionActual();
-    } finally {
-        await signOut({
-            redirectTo: `${RUTA_LOGIN}?error=${CODIGOS_POR_MOTIVO[motivo]}`
-        });
+    const session = await auth();
+
+    if (!tieneIdentidadSesion(session)) {
+        await signOut({ redirectTo: RUTA_LOGIN });
+        return { estado: "invalida" };
     }
+
+    const ahora = new Date(Date.now());
+    let sesionPersistente = await obtenerSesionPersistente(session.sesionId);
+
+    if (
+        !sesionPersistente ||
+        sesionPersistente.usuarioId !== session.user.id ||
+        sesionPersistente.revocadaEn !== null
+    ) {
+        await signOut({ redirectTo: RUTA_LOGIN });
+        return { estado: "invalida" };
+    }
+
+    let motivoReal = obtenerMotivoVencimiento(sesionPersistente, ahora.getTime());
+
+    if (motivoReal === null) {
+        return {
+            estado: "activa",
+            estadoActividad: crearEstadoActividad(sesionPersistente, ahora.getTime())
+        };
+    }
+
+    const revocada = await revocarSesionPersistenteSiExpirada(
+        session.sesionId,
+        session.user.id,
+        ahora
+    );
+
+    if (!revocada) {
+        sesionPersistente = await obtenerSesionPersistente(session.sesionId);
+        const ahoraPosterior = Date.now();
+
+        if (sesionPersistente && estaActiva(sesionPersistente, ahoraPosterior)) {
+            return {
+                estado: "activa",
+                estadoActividad: crearEstadoActividad(sesionPersistente, ahoraPosterior)
+            };
+        }
+
+        if (sesionPersistente) {
+            motivoReal = obtenerMotivoVencimiento(sesionPersistente, ahoraPosterior) ?? motivoReal;
+        }
+    }
+
+    await signOut({
+        redirectTo: `${RUTA_LOGIN}?error=${CODIGOS_POR_MOTIVO[motivoReal]}`
+    });
+
+    return { estado: "cerrada", motivo: motivoReal };
 }

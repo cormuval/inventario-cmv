@@ -22,7 +22,7 @@ describe("middleware de sesiones persistentes", () => {
 
     it("deja cargar el login con una causa de cierre aunque el JWT heredado aún tenga usuario", () => {
         const resultado = autorizado({
-            auth: { user: { id: "usuario-1" } },
+            auth: { user: { id: "usuario-1" } } as never,
             request: request(
                 `http://localhost${RUTA_LOGIN}?error=${CODIGO_CIERRE_SESION.INACTIVIDAD}`
             )
@@ -33,7 +33,7 @@ describe("middleware de sesiones persistentes", () => {
 
     it("deja cargar el login para una sesión persistente revocada sin rebote a inicio", () => {
         const resultado = autorizado({
-            auth: { user: { id: "usuario-1" } },
+            auth: { user: { id: "usuario-1" } } as never,
             request: request(
                 `http://localhost${RUTA_LOGIN}?error=${CODIGO_CIERRE_SESION.INVALIDA}`
             )
@@ -44,7 +44,7 @@ describe("middleware de sesiones persistentes", () => {
 
     it("mantiene la redirección de una sesión vigente que visita el login sin causa de cierre", () => {
         const resultado = autorizado({
-            auth: { user: { id: "usuario-1" } },
+            auth: { user: { id: "usuario-1" } } as never,
             request: request(`http://localhost${RUTA_LOGIN}`)
         });
 

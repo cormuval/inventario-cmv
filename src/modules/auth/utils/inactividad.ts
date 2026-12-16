@@ -24,9 +24,9 @@ export function calcularEstadoInactividad(
         input.ultimaActividadMs + INACTIVIDAD_SESION_SEGUNDOS * 1_000;
     const venceEnMs = Math.min(inactividadExpiraEnMs, input.expiracionAbsolutaMs);
     const motivoVencimiento =
-        inactividadExpiraEnMs <= input.expiracionAbsolutaMs
-            ? "inactividad"
-            : "duracion_maxima";
+        input.expiracionAbsolutaMs <= inactividadExpiraEnMs
+            ? "duracion_maxima"
+            : "inactividad";
     const restanteMs = venceEnMs - input.ahoraMs;
     const restanteSegundos = Math.max(0, Math.ceil(restanteMs / 1_000));
 

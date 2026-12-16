@@ -83,7 +83,7 @@ describe("ControlInactividadSesion", () => {
             ultimaActividadMs: AHORA + 1_000,
             inactividadExpiraEnMs: AHORA + INACTIVIDAD + 1_000
         }));
-        cerrarExpiracionMock.mockResolvedValue(undefined);
+        cerrarExpiracionMock.mockResolvedValue({ estado: "cerrada", motivo: "inactividad" });
         cerrarSesionMock.mockResolvedValue(undefined);
     });
 
@@ -218,6 +218,38 @@ describe("ControlInactividadSesion", () => {
         expect(JSON.stringify(cargas)).not.toContain("no guardar");
     });
 
+    it("cancela un deadline cliente obsoleto cuando el servidor devuelve actividad renovada", async () => {
+        cerrarExpiracionMock.mockResolvedValueOnce({
+            estado: "activa",
+            estadoActividad: estadoInicial({
+                servidorAhoraMs: AHORA,
+                ultimaActividadMs: AHORA + 5 * 60 * 1_000,
+                inactividadExpiraEnMs: AHORA + 35 * 60 * 1_000
+            })
+        });
+
+        render(
+            <ControlInactividadSesion
+                estadoInicial={estadoInicial({ inactividadExpiraEnMs: AHORA + 1_000 })}
+            />
+        );
+
+        act(() => {
+            vi.advanceTimersByTime(1_000);
+        });
+        await flushPromises();
+
+        expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
+        expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+
+        act(() => {
+            vi.advanceTimersByTime(30 * 60 * 1_000);
+        });
+        await flushPromises();
+
+        expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
+    });
+
     it("no mueve el plazo si la renovación falla", async () => {
         registrarActividadMock.mockRejectedValueOnce(new Error("sin red"));
         render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
@@ -347,6 +379,11 @@ describe("ControlInactividadSesion", () => {
         });
         expect(cerrarExpiracionMock).not.toHaveBeenCalled();
 
+        cerrarExpiracionMock
+            .mockReset()
+            .mockResolvedValueOnce({ estado: "cerrada", motivo: "inactividad" })
+            .mockResolvedValueOnce({ estado: "invalida" });
+
         act(() => {
             vi.advanceTimersByTime(30 * 60 * 1_000);
         });
@@ -420,6 +457,31 @@ describe("ControlInactividadSesion", () => {
             vi.advanceTimersByTime(5 * 60 * 1_000);
         });
         await flushPromises();
+        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad");
+    });
+
+    it("no retrocede el reloj con igual actividad y un servidor anterior", async () => {
+        render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
+
+        act(() => {
+            CanalFalso.instancias[0]?.onmessage?.({
+                data: {
+                    version: 1,
+                    tipo: "renovacion",
+                    estado: estadoInicial({
+                        servidorAhoraMs: AHORA - 10 * 60 * 1_000,
+                        ultimaActividadMs: AHORA,
+                        inactividadExpiraEnMs: AHORA + INACTIVIDAD
+                    })
+                }
+            } as MessageEvent<MensajeCanal>);
+        });
+
+        act(() => {
+            vi.advanceTimersByTime(INACTIVIDAD);
+        });
+        await flushPromises();
+
         expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad");
     });
     it("usa el fallback storage para recibir renovaciones sin BroadcastChannel", async () => {

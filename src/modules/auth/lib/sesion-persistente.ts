@@ -17,6 +17,10 @@ export interface EstadoSesionPersistente {
     expiraEn: Date;
 }
 
+export interface EstadoSesionPersistenteCompleto extends EstadoSesionPersistente {
+    revocadaEn: Date | null;
+}
+
 interface RegistroSesion {
     id: string;
     usuarioId: string;
@@ -36,6 +40,31 @@ function aEstadoSesion(sesion: RegistroSesion): EstadoSesionPersistente {
         ultimaActividad: sesion.ultimaActividad,
         expiraEn: sesion.expiraEn
     };
+}
+
+function aEstadoSesionCompleto(sesion: RegistroSesion): EstadoSesionPersistenteCompleto {
+    return {
+        ...aEstadoSesion(sesion),
+        revocadaEn: sesion.revocadaEn
+    };
+}
+
+/** Lee el estado persistente sin renovarlo para confirmar un cierre por expiración. */
+export async function obtenerSesionPersistente(
+    sesionId: string
+): Promise<EstadoSesionPersistenteCompleto | null> {
+    const sesion = await prisma.sesionUsuario.findUnique({
+        where: { id: sesionId },
+        select: {
+            id: true,
+            usuarioId: true,
+            ultimaActividad: true,
+            expiraEn: true,
+            revocadaEn: true
+        }
+    });
+
+    return sesion ? aEstadoSesionCompleto(sesion) : null;
 }
 
 function esSesionValida(
@@ -153,4 +182,29 @@ export async function revocarSesionPersistente(
             data: { revocadaEn: new Date() }
         });
     });
+}
+
+/** Revoca únicamente si el vencimiento ya quedó confirmado en una guarda atómica. */
+export async function revocarSesionPersistenteSiExpirada(
+    sesionId: string,
+    usuarioId: string,
+    ahora: Date = new Date()
+): Promise<boolean> {
+    const corteInactividad = new Date(
+        ahora.getTime() - INACTIVIDAD_SESION_SEGUNDOS * 1_000
+    );
+    const resultado = await prisma.sesionUsuario.updateMany({
+        where: {
+            id: sesionId,
+            usuarioId,
+            revocadaEn: null,
+            OR: [
+                { expiraEn: { lte: ahora } },
+                { ultimaActividad: { lte: corteInactividad } }
+            ]
+        },
+        data: { revocadaEn: ahora }
+    });
+
+    return resultado.count > 0;
 }
