@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { EstadoActividadCliente } from "@/modules/auth/actions/auth.action";
+import { ControlInactividadSesion } from "@/modules/auth/components/control-inactividad-sesion";
 import { AppSidebarShell } from "@/shared/components/layout/app-sidebar-shell";
 
 const { cerrarSesionMock, registrarActividadMock, cerrarExpiracionMock } = vi.hoisted(() => ({
@@ -49,6 +50,25 @@ class CanalFalso {
     close = vi.fn(() => {
         this.cerrado = true;
         this.onmessage = null;
+    });
+}
+
+class CanalAsincrono extends CanalFalso {
+    static override instancias: CanalAsincrono[] = [];
+
+    constructor(nombre: string) {
+        super(nombre);
+        CanalAsincrono.instancias.push(this);
+    }
+
+    override postMessage = vi.fn((mensaje: MensajeCanal) => {
+        for (const instancia of CanalAsincrono.instancias) {
+            if (instancia !== this && instancia.nombre === this.nombre && !instancia.cerrado) {
+                window.setTimeout(() => {
+                    instancia.onmessage?.({ data: mensaje } as MessageEvent<MensajeCanal>);
+                }, 0);
+            }
+        }
     });
 }
 
@@ -112,5 +132,53 @@ describe("logout manual coordinado", () => {
             canal.postMessage.mock.calls.filter(([mensaje]) => mensaje.tipo === "cierre_manual")
         );
         expect(cierresManuales).toHaveLength(1);
+    });
+
+    it("no reintenta el cierre local cuando el mensaje propio llega después de un rechazo", async () => {
+        vi.stubGlobal("BroadcastChannel", CanalAsincrono);
+        CanalAsincrono.instancias = [];
+        cerrarSesionMock.mockRejectedValueOnce(new Error("sin red"));
+
+        render(<ControlInactividadSesion estadoInicial={estadoActividad()} />);
+        act(() => {
+            vi.advanceTimersByTime(25 * 60 * 1_000);
+        });
+
+        fireEvent.click(screen.getByRole("button", { name: "Cerrar sesión" }));
+        await flushPromises();
+        expect(cerrarSesionMock).toHaveBeenCalledTimes(1);
+
+        act(() => {
+            vi.runOnlyPendingTimers();
+        });
+        await flushPromises();
+
+        expect(cerrarSesionMock).toHaveBeenCalledTimes(1);
+        expect(cerrarExpiracionMock).not.toHaveBeenCalled();
+    });
+
+    it("permite que una pestaña receptora cierre una vez con entrega asíncrona", async () => {
+        vi.stubGlobal("BroadcastChannel", CanalAsincrono);
+        CanalAsincrono.instancias = [];
+
+        render(
+            <>
+                <ControlInactividadSesion estadoInicial={estadoActividad()} />
+                <ControlInactividadSesion estadoInicial={estadoActividad()} />
+            </>
+        );
+        act(() => {
+            vi.advanceTimersByTime(25 * 60 * 1_000);
+        });
+
+        fireEvent.click(screen.getAllByRole("button", { name: "Cerrar sesión" })[0]);
+        await flushPromises();
+        act(() => {
+            vi.runOnlyPendingTimers();
+        });
+        await flushPromises();
+
+        expect(cerrarSesionMock).toHaveBeenCalledTimes(2);
+        expect(cerrarExpiracionMock).not.toHaveBeenCalled();
     });
 });

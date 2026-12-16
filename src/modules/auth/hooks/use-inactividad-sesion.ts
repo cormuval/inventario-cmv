@@ -249,7 +249,12 @@ export function useInactividadSesion(
     );
 
     const cerrarSesionManualInterno = useCallback(async (difundir: boolean): Promise<void> => {
-        if (cierreManualIniciadoRef.current || cierreEnCursoRef.current || cierreConfirmadoRef.current) {
+        if (
+            cierreManualIniciadoRef.current ||
+            cierreEnCursoRef.current ||
+            cierreConfirmadoRef.current ||
+            (!difundir && expiracionIniciadaRef.current)
+        ) {
             return;
         }
 

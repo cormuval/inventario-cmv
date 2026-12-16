@@ -34,3 +34,23 @@
 ## Commit
 
 `corregir doble cierre manual de sesión` (hash final visible en `git log -1`)
+
+## Fix round 1/5 — carrera de mensaje propio tras rechazo
+
+Se añadió `CanalAsincrono` a `logout-unico.test.tsx` para entregar el mensaje
+`cierre_manual` después de que termine el primer intento local. La prueba RED
+reprodujo dos llamadas cuando `cerrarSesion()` rechazaba; el mensaje propio
+retrasado entraba luego por el controlador de la misma pestaña. La guardia mínima
+ahora ignora mensajes recibidos (`difundir === false`) si ya se inició un cierre
+local o por expiración, sin impedir que una pestaña receptora cierre una vez ni
+que el usuario reintente explícitamente el cierre manual (`difundir === true`).
+
+| Comando | Resultado |
+| --- | --- |
+| `npm.cmd test -- src/__tests__/logout-unico.test.tsx` (RED) | FALLA correctamente: 2 llamadas en la prueba de rechazo y entrega asíncrona. |
+| `npm.cmd test -- src/__tests__/logout-unico.test.tsx` (GREEN) | PASS: 3 pruebas; emisor sin duplicado y receptor con una llamada. |
+| `npm.cmd test -- src/__tests__/logout-unico.test.tsx src/__tests__/control-inactividad-sesion.test.tsx src/__tests__/menu-lateral.test.tsx` | PASS: 3 archivos, 32 pruebas. |
+| `npx.cmd tsc --noEmit` | PASS, sin errores de TypeScript. |
+| `git diff --check` | PASS, sin errores de espacios. |
+
+Commit del fix round: `evitar doble cierre tras fallo manual`.
