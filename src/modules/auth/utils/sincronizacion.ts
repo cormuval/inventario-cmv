@@ -3,6 +3,9 @@ import type {
     MotivoCierreSesion
 } from "@/modules/auth/actions/auth.action";
 
+// actions
+import { cerrarSesion } from "@/modules/auth/actions/auth.action";
+
 export const CANAL_INACTIVIDAD = "inventario-aps-inactividad";
 export const CLAVE_STORAGE_INACTIVIDAD = "inventario-aps-inactividad-v1";
 export const EVENTO_CIERRE_SESION_MANUAL = "inventario-aps-solicitar-cierre-manual";
@@ -35,10 +38,10 @@ export function solicitarCierreSesionManual(_formData?: FormData): Promise<void>
 
         // El sidebar siempre se monta junto al controlador. Si el helper se
         // reutiliza fuera de ese contexto, conserva la difusión independiente
-        // y no deja el formulario pendiente.
+        // y ejecuta un logout local seguro.
         if (!evento.defaultPrevented) {
             publicarCierreSesionManual();
-            resolver();
+            void cerrarSesion().then(resolver, rechazador);
         }
     });
 }
@@ -54,14 +57,23 @@ export function publicarCierreSesionManual(): void {
         tipo: "cierre_manual"
     };
 
-    if (typeof window.BroadcastChannel === "function") {
-        try {
-            const canal = new window.BroadcastChannel(CANAL_INACTIVIDAD);
+    let canal: BroadcastChannel | null = null;
+
+    try {
+        if (typeof window.BroadcastChannel === "function") {
+            canal = new window.BroadcastChannel(CANAL_INACTIVIDAD);
             canal.postMessage(mensaje);
-            canal.close();
             return;
-        } catch {
-            // Usa storage como respaldo cuando BroadcastChannel no está disponible.
+        }
+    } catch {
+        // Usa storage como respaldo cuando BroadcastChannel no está disponible.
+    } finally {
+        if (canal) {
+            try {
+                canal.close();
+            } catch {
+                // Un canal ya cerrado no debe impedir el fallback.
+            }
         }
     }
 

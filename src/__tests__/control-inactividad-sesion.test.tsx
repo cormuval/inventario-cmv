@@ -597,6 +597,19 @@ describe("ControlInactividadSesion", () => {
         expect(canal?.close).toHaveBeenCalledTimes(1);
     });
 
+    it("mantiene storage junto a BroadcastChannel y limpia ambos listeners", () => {
+        const agregar = vi.spyOn(window, "addEventListener");
+        const remover = vi.spyOn(window, "removeEventListener");
+        const { unmount } = render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
+
+        expect(agregar.mock.calls.filter(([tipo]) => tipo === "storage")).toHaveLength(1);
+
+        unmount();
+
+        expect(remover.mock.calls.filter(([tipo]) => tipo === "storage")).toHaveLength(1);
+        expect(CanalFalso.instancias[0]?.close).toHaveBeenCalledTimes(1);
+    });
+
     it("cancela el retry automático programado al desmontar", async () => {
         cerrarExpiracionMock.mockRejectedValueOnce(new Error("sin red"));
         const { unmount } = render(

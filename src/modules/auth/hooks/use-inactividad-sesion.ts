@@ -331,49 +331,34 @@ export function useInactividadSesion(
     }, []);
 
     useEffect(() => {
-        const canalDisponible = typeof window.BroadcastChannel === "function";
-
-        if (canalDisponible) {
-            try {
-                const canal = new window.BroadcastChannel(CANAL_INACTIVIDAD);
-                canalRef.current = canal;
-
-                const recibir = (evento: MessageEvent<unknown>): void => {
-                    if (!esMensajeSincronizacion(evento.data)) {
-                        return;
-                    }
-
-                    if (
-                        evento.data.tipo === "renovacion" &&
-                        evento.data.estado &&
-                        !expiracionIniciadaRef.current &&
-                        !cierreConfirmadoRef.current
-                    ) {
-                        aplicarEstado(evento.data.estado);
-                        return;
-                    }
-
-                    if (evento.data.tipo === "cierre_manual") {
-                        void cerrarSesionManualInterno(false);
-                        return;
-                    }
-
-                    if (evento.data.tipo === "cierre" && evento.data.motivo) {
-                        cerrarPorExpiracion(evento.data.motivo, false);
-                    }
-                };
-
-                canal.onmessage = recibir;
-
-                return () => {
-                    canal.onmessage = null;
-                    canal.close();
-                    canalRef.current = null;
-                };
-            } catch {
-                // Si el canal no puede inicializarse, continúa con storage.
+        const procesarMensaje = (valor: unknown): void => {
+            if (!esMensajeSincronizacion(valor)) {
+                return;
             }
-        }
+
+            if (
+                valor.tipo === "renovacion" &&
+                valor.estado &&
+                !expiracionIniciadaRef.current &&
+                !cierreConfirmadoRef.current
+            ) {
+                aplicarEstado(valor.estado);
+                return;
+            }
+
+            if (valor.tipo === "cierre_manual") {
+                void cerrarSesionManualInterno(false);
+                return;
+            }
+
+            if (valor.tipo === "cierre" && valor.motivo) {
+                cerrarPorExpiracion(valor.motivo, false);
+            }
+        };
+
+        const recibirCanal = (evento: MessageEvent<unknown>): void => {
+            procesarMensaje(evento.data);
+        };
 
         const recibirStorage = (evento: StorageEvent): void => {
             if (evento.key !== CLAVE_STORAGE_INACTIVIDAD || !evento.newValue) {
@@ -381,31 +366,46 @@ export function useInactividadSesion(
             }
 
             try {
-                const mensaje: unknown = JSON.parse(evento.newValue);
-
-                if (!esMensajeSincronizacion(mensaje)) {
-                    return;
-                }
-
-                if (
-                    mensaje.tipo === "renovacion" &&
-                    mensaje.estado &&
-                    !expiracionIniciadaRef.current &&
-                    !cierreConfirmadoRef.current
-                ) {
-                    aplicarEstado(mensaje.estado);
-                } else if (mensaje.tipo === "cierre_manual") {
-                    void cerrarSesionManualInterno(false);
-                } else if (mensaje.tipo === "cierre" && mensaje.motivo) {
-                    cerrarPorExpiracion(mensaje.motivo, false);
-                }
+                procesarMensaje(JSON.parse(evento.newValue));
             } catch {
                 // Ignora cargas externas o corruptas sin alterar el estado confirmado.
             }
         };
 
+        let canal: BroadcastChannel | null = null;
+        canalRef.current = null;
+
+        if (typeof window.BroadcastChannel === "function") {
+            try {
+                canal = new window.BroadcastChannel(CANAL_INACTIVIDAD);
+                canalRef.current = canal;
+                canal.onmessage = recibirCanal;
+            } catch {
+                if (canal) {
+                    try {
+                        canal.close();
+                    } finally {
+                        canal = null;
+                        canalRef.current = null;
+                    }
+                }
+            }
+        }
+
         window.addEventListener("storage", recibirStorage);
-        return () => window.removeEventListener("storage", recibirStorage);
+        return () => {
+            window.removeEventListener("storage", recibirStorage);
+            if (canal) {
+                canal.onmessage = null;
+                try {
+                    canal.close();
+                } finally {
+                    if (canalRef.current === canal) {
+                        canalRef.current = null;
+                    }
+                }
+            }
+        };
     }, [aplicarEstado, cerrarPorExpiracion, cerrarSesionManualInterno]);
 
     useEffect(() => {
