@@ -50,6 +50,12 @@ class CanalFalso {
     }
 }
 
+class CanalFallaDespuesDelMontaje extends CanalFalso {
+    override postMessage = vi.fn(() => {
+        throw new Error("canal cerrado después del montaje");
+    });
+}
+
 const AHORA = new Date("2026-12-16T12:00:00.000Z").getTime();
 const INACTIVIDAD = 30 * 60 * 1_000;
 const OCHO_HORAS = 8 * 60 * 60 * 1_000;
@@ -504,6 +510,42 @@ describe("ControlInactividadSesion", () => {
         act(() => {
             vi.advanceTimersByTime(INACTIVIDAD);
         });
+        expect(cerrarExpiracionMock).not.toHaveBeenCalled();
+    });
+
+    it("entrega por storage una renovación cuando el canal falla después del montaje", async () => {
+        vi.stubGlobal("BroadcastChannel", CanalFallaDespuesDelMontaje);
+        const nuevoVencimiento = AHORA + 60 * 60 * 1_000;
+        registrarActividadMock.mockResolvedValueOnce(
+            estadoInicial({
+                servidorAhoraMs: AHORA,
+                ultimaActividadMs: AHORA + 30 * 60 * 1_000,
+                inactividadExpiraEnMs: nuevoVencimiento
+            })
+        );
+        vi.spyOn(Storage.prototype, "setItem").mockImplementation((clave, valor) => {
+            window.dispatchEvent(
+                new StorageEvent("storage", {
+                    key: clave,
+                    newValue: valor
+                })
+            );
+        });
+
+        render(
+            <>
+                <ControlInactividadSesion estadoInicial={estadoInicial()} />
+                <ControlInactividadSesion estadoInicial={estadoInicial()} />
+            </>
+        );
+
+        fireEvent.click(document.body);
+        await flushPromises();
+        act(() => {
+            vi.advanceTimersByTime(30 * 60 * 1_000);
+        });
+        await flushPromises();
+
         expect(cerrarExpiracionMock).not.toHaveBeenCalled();
     });
 
