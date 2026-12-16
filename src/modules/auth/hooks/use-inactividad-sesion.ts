@@ -22,8 +22,10 @@ import { calcularEstadoInactividad, type EstadoInactividad } from "@/modules/aut
 import {
     CANAL_INACTIVIDAD,
     CLAVE_STORAGE_INACTIVIDAD,
+    EVENTO_CIERRE_SESION_MANUAL,
     publicarCierreSesionManual,
-    type MensajeSincronizacion
+    type MensajeSincronizacion,
+    type SolicitudCierreSesionManual
 } from "@/modules/auth/utils/sincronizacion";
 
 const INTERVALO_RENOVACION_MS = INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS * 1_000;
@@ -400,6 +402,21 @@ export function useInactividadSesion(
         window.addEventListener("storage", recibirStorage);
         return () => window.removeEventListener("storage", recibirStorage);
     }, [aplicarEstado, cerrarPorExpiracion, cerrarSesionManualInterno]);
+
+    useEffect(() => {
+        const recibirSolicitud = (evento: Event): void => {
+            if (!(evento instanceof CustomEvent)) {
+                return;
+            }
+
+            const detalle = evento.detail as Partial<SolicitudCierreSesionManual> | undefined;
+            evento.preventDefault();
+            void cerrarSesionManualInterno(true).then(detalle?.resolver, detalle?.rechazador);
+        };
+
+        window.addEventListener(EVENTO_CIERRE_SESION_MANUAL, recibirSolicitud);
+        return () => window.removeEventListener(EVENTO_CIERRE_SESION_MANUAL, recibirSolicitud);
+    }, [cerrarSesionManualInterno]);
 
     useEffect(() => {
         const registrarEvento = (): void => {
