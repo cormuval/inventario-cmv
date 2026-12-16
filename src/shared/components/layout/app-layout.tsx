@@ -3,31 +3,45 @@ import type * as React from "react";
 import type { ReactNode } from "react";
 
 // config
-import { RUTA_LOGIN } from "@/config/auth";
+import { INACTIVIDAD_SESION_SEGUNDOS, RUTA_LOGIN } from "@/config/auth";
 
 // components
+import { ControlInactividadSesion } from "@/modules/auth/components/control-inactividad-sesion";
 import { AppSidebarShell, type LayoutUserProfile } from "@/shared/components/layout/app-sidebar-shell";
 
 // lib
-import { obtenerSessionUser } from "@/shared/lib/auth";
+import { obtenerContextoSesion } from "@/shared/lib/auth";
 import { prisma } from "@/shared/lib/prisma";
 
 // actions
 import { obtenerPrestamosEnTransitoCentroAction } from "@/modules/orden-entrada/actions/notificaciones-prestamos.action";
 
 export async function AppLayout({ children }: { children: ReactNode }): Promise<React.ReactElement> {
-    const user = await obtenerSessionUser();
+    const contexto = await obtenerContextoSesion();
 
-    if (!user) {
+    if (!contexto) {
         redirect(RUTA_LOGIN);
     }
+
+    const user = contexto.user;
+    const estadoActividad = {
+        servidorAhoraMs: Date.now(),
+        ultimaActividadMs: contexto.session.ultimaActividad.getTime(),
+        inactividadExpiraEnMs:
+            contexto.session.ultimaActividad.getTime() + INACTIVIDAD_SESION_SEGUNDOS * 1_000,
+        absolutaExpiraEnMs: contexto.session.expiraEn.getTime()
+    };
 
     const [profile, notificaciones] = await Promise.all([
         obtenerLayoutUserProfile(user.id, user.imagen ?? null),
         obtenerPrestamosEnTransitoCentroAction()
     ]);
 
-    return <AppSidebarShell profile={profile} notificaciones={notificaciones}>{children}</AppSidebarShell>;
+    return (
+        <AppSidebarShell profile={profile} notificaciones={notificaciones} estadoActividad={estadoActividad}>
+            {children}
+        </AppSidebarShell>
+    );
 }
 
 async function obtenerLayoutUserProfile(userId: string, imagen: string | null): Promise<LayoutUserProfile> {
