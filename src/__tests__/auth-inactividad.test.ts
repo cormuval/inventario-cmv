@@ -36,7 +36,7 @@ import {
 } from "@/shared/lib/auth";
 
 interface AuthCallbacks {
-    jwt: (argumentos: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    jwt: (argumentos: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
     session: (argumentos: Record<string, unknown>) => Record<string, unknown>;
 }
 
@@ -94,12 +94,57 @@ describe("integración de inactividad con Auth.js", () => {
         });
 
         expect(persistentMocks.crearSesionPersistente).toHaveBeenCalledWith(usuarioActivo.id);
-        expect(token).toMatchObject({ idUser: usuarioActivo.id, sesionId: sesionPersistente.id });
+        expect(token).toMatchObject({
+            idUser: usuarioActivo.id,
+            sesionId: sesionPersistente.id,
+            sesionExpiraEnMs: sesionPersistente.expiraEn.getTime()
+        });
+    });
+
+    it("rechaza el JWT cuando alcanza su marca absoluta inmutable", async () => {
+        await expect(
+            callbacks().jwt({
+                token: {
+                    email: usuarioActivo.email,
+                    idUser: usuarioActivo.id,
+                    sesionId: sesionPersistente.id,
+                    sesionExpiraEnMs: AHORA.getTime() - 1
+                }
+            })
+        ).resolves.toBeNull();
+
+        expect(prismaMock.usuario.findUnique).not.toHaveBeenCalled();
+    });
+
+    it("completa la marca absoluta de un JWT legado desde la sesión persistente", async () => {
+        prismaMock.sesionUsuario.findUnique.mockResolvedValue({
+            usuarioId: usuarioActivo.id,
+            expiraEn: sesionPersistente.expiraEn,
+            revocadaEn: null
+        });
+
+        const token = await callbacks().jwt({
+            token: {
+                email: usuarioActivo.email,
+                idUser: usuarioActivo.id,
+                sesionId: sesionPersistente.id
+            }
+        });
+
+        expect(token).toMatchObject({ sesionExpiraEnMs: sesionPersistente.expiraEn.getTime() });
+        expect(prismaMock.sesionUsuario.findUnique).toHaveBeenCalledWith({
+            where: { id: sesionPersistente.id },
+            select: { usuarioId: true, expiraEn: true, revocadaEn: true }
+        });
     });
 
     it("reutiliza el id persistente al actualizar el JWT sin duplicar la sesión", async () => {
         const token = await callbacks().jwt({
-            token: { email: usuarioActivo.email, sesionId: sesionPersistente.id },
+            token: {
+                email: usuarioActivo.email,
+                sesionId: sesionPersistente.id,
+                sesionExpiraEnMs: sesionPersistente.expiraEn.getTime()
+            },
             user: { email: usuarioActivo.email },
             trigger: "update"
         });

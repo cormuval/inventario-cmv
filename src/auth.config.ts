@@ -39,6 +39,16 @@ export const authConfig = {
         error: RUTA_LOGIN
     },
     callbacks: {
+        jwt({ token }) {
+            if (
+                typeof token.sesionExpiraEnMs === "number" &&
+                Date.now() >= token.sesionExpiraEnMs
+            ) {
+                return null;
+            }
+
+            return token;
+        },
         authorized({ auth, request }) {
             const { pathname } = request.nextUrl;
             const tieneSesion = Boolean(auth?.user);

@@ -55,6 +55,34 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             return true;
         },
         async jwt({ token, user, trigger }) {
+            if (
+                typeof token.sesionExpiraEnMs === "number" &&
+                Date.now() >= token.sesionExpiraEnMs
+            ) {
+                return null;
+            }
+
+            if (token.sesionId && typeof token.sesionExpiraEnMs !== "number") {
+                const sesionPersistente = await prisma.sesionUsuario.findUnique({
+                    where: { id: token.sesionId },
+                    select: { usuarioId: true, expiraEn: true, revocadaEn: true }
+                });
+
+                if (
+                    !sesionPersistente ||
+                    (token.idUser && sesionPersistente.usuarioId !== token.idUser) ||
+                    sesionPersistente.revocadaEn !== null
+                ) {
+                    return null;
+                }
+
+                if (Date.now() >= sesionPersistente.expiraEn.getTime()) {
+                    return null;
+                }
+
+                token.sesionExpiraEnMs = sesionPersistente.expiraEn.getTime();
+            }
+
             const email = normalizarEmail(user?.email ?? token.email);
 
             if (email.length === 0) {
@@ -97,6 +125,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             if (user && !token.sesionId) {
                 const sesion = await crearSesionPersistente(funcionario.id);
                 token.sesionId = sesion.id;
+                token.sesionExpiraEnMs = sesion.expiraEn.getTime();
             }
 
             return token;

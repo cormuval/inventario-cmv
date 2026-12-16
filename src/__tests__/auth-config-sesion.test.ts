@@ -7,11 +7,19 @@ type AuthorizedCallback = NonNullable<NonNullable<typeof authConfig.callbacks>["
 
 const autorizado = authConfig.callbacks?.authorized as AuthorizedCallback;
 
+type JwtCallback = NonNullable<NonNullable<typeof authConfig.callbacks>["jwt"]>;
+
 function request(href: string): Parameters<AuthorizedCallback>[0]["request"] {
     return { nextUrl: new URL(href) } as Parameters<AuthorizedCallback>[0]["request"];
 }
 
 describe("middleware de sesiones persistentes", () => {
+    it("rechaza en edge una marca JWT absoluta ya vencida", async () => {
+        const jwt = authConfig.callbacks?.jwt as JwtCallback;
+
+        expect(jwt({ token: { sesionExpiraEnMs: Date.now() - 1 } } as never)).toBeNull();
+    });
+
     it("deja cargar el login con una causa de cierre aunque el JWT heredado aún tenga usuario", () => {
         const resultado = autorizado({
             auth: { user: { id: "usuario-1" } },

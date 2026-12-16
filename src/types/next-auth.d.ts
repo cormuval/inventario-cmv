@@ -29,5 +29,6 @@ declare module "@auth/core/jwt" {
         centroId?: string;
         bodegaId?: string | null;
         sesionId?: string;
+        sesionExpiraEnMs?: number;
     }
 }
