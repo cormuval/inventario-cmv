@@ -25,6 +25,10 @@ interface RegistroSesion {
     revocadaEn: Date | null;
 }
 
+interface ResultadoRenovacionEnCarrera {
+    requiereRelectura: true;
+}
+
 function aEstadoSesion(sesion: RegistroSesion): EstadoSesionPersistente {
     return {
         id: sesion.id,
@@ -83,7 +87,7 @@ export async function validarYRenovarSesion(
         ahora.getTime() - INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS * 1_000
     );
 
-    return prisma.$transaction(async (tx) => {
+    const resultado = await prisma.$transaction(async (tx) => {
         const sesion = await tx.sesionUsuario.findUnique({
             where: { id: sesionId }
         });
@@ -102,7 +106,10 @@ export async function validarYRenovarSesion(
                 usuarioId,
                 revocadaEn: null,
                 expiraEn: { gt: ahora },
-                ultimaActividad: { gt: corteInactividad }
+                ultimaActividad: {
+                    gt: corteInactividad,
+                    lte: corteRenovacion
+                }
             },
             data: { ultimaActividad: ahora }
         });
@@ -114,14 +121,22 @@ export async function validarYRenovarSesion(
             };
         }
 
-        const sesionPosterior = await tx.sesionUsuario.findUnique({
+        return { requiereRelectura: true } satisfies ResultadoRenovacionEnCarrera;
+    });
+
+    if (resultado && "requiereRelectura" in resultado) {
+        // La lectura posterior ocurre fuera de la transacción original para evitar
+        // reutilizar un snapshot REPEATABLE READ después de perder la carrera.
+        const sesionPosterior = await prisma.sesionUsuario.findUnique({
             where: { id: sesionId }
         });
 
         return esSesionValida(sesionPosterior, usuarioId, ahora, corteInactividad)
             ? aEstadoSesion(sesionPosterior)
             : null;
-    });
+    }
+
+    return resultado;
 }
 
 export async function revocarSesionPersistente(

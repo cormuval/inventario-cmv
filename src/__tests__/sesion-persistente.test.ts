@@ -100,7 +100,10 @@ describe("sesiones persistentes individuales", () => {
                 usuarioId: USUARIO_ID,
                 revocadaEn: null,
                 expiraEn: { gt: AHORA },
-                ultimaActividad: { gt: new Date(AHORA.getTime() - INACTIVIDAD_SESION_SEGUNDOS * 1_000) }
+                ultimaActividad: {
+                    gt: new Date(AHORA.getTime() - INACTIVIDAD_SESION_SEGUNDOS * 1_000),
+                    lte: new Date(AHORA.getTime() - INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS * 1_000)
+                }
             }),
             data: { ultimaActividad: AHORA }
         });
@@ -206,14 +209,49 @@ describe("sesiones persistentes individuales", () => {
         });
         const findUnique = vi.fn()
             .mockResolvedValueOnce(inicial)
-            .mockResolvedValueOnce(crearSesionMock({
-                ultimaActividad: new Date(AHORA.getTime() - INACTIVIDAD_SESION_SEGUNDOS * 1_000)
-            }));
+            .mockResolvedValueOnce(inicial);
         const updateMany = vi.fn().mockResolvedValue({ count: 0 });
         simularTransaccion({ sesionUsuario: { findUnique, updateMany } });
+        vi.mocked(prisma.sesionUsuario.findUnique).mockResolvedValue(
+            crearSesionMock({
+                ultimaActividad: new Date(AHORA.getTime() - INACTIVIDAD_SESION_SEGUNDOS * 1_000)
+            }) as never
+        );
 
         await expect(validarYRenovarSesion(SESION_ID, USUARIO_ID, { ahora: AHORA })).resolves.toBeNull();
-        expect(findUnique).toHaveBeenCalledTimes(2);
+        expect(findUnique).toHaveBeenCalledTimes(1);
+        expect(prisma.sesionUsuario.findUnique).toHaveBeenCalledWith({ where: { id: SESION_ID } });
+    });
+
+    it("impide dos renovaciones concurrentes con la misma actividad antigua", async () => {
+        const actividadAntigua = new Date(AHORA.getTime() - 2 * 60_000);
+        const inicial = crearSesionMock({ ultimaActividad: actividadAntigua });
+        const findUnique = vi.fn().mockResolvedValue(inicial);
+        const updateMany = vi.fn()
+            .mockResolvedValueOnce({ count: 1 })
+            .mockResolvedValueOnce({ count: 0 });
+        simularTransaccion({ sesionUsuario: { findUnique, updateMany } });
+        vi.mocked(prisma.sesionUsuario.findUnique).mockResolvedValue(
+            crearSesionMock({ ultimaActividad: AHORA }) as never
+        );
+
+        await expect(validarYRenovarSesion(SESION_ID, USUARIO_ID, { ahora: AHORA })).resolves.toMatchObject({
+            ultimaActividad: AHORA
+        });
+        await expect(validarYRenovarSesion(SESION_ID, USUARIO_ID, { ahora: AHORA })).resolves.toMatchObject({
+            ultimaActividad: AHORA
+        });
+
+        expect(updateMany).toHaveBeenCalledTimes(2);
+        expect(updateMany).toHaveBeenNthCalledWith(2, {
+            where: expect.objectContaining({
+                ultimaActividad: {
+                    gt: new Date(AHORA.getTime() - INACTIVIDAD_SESION_SEGUNDOS * 1_000),
+                    lte: new Date(AHORA.getTime() - INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS * 1_000)
+                }
+            }),
+            data: { ultimaActividad: AHORA }
+        });
     });
 
     it("revoca una sesión y limita la operación al usuario cuando se proporciona", async () => {
