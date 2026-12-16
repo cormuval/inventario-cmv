@@ -28,6 +28,7 @@ interface SesionMock {
     ultimaActividad: Date;
     expiraEn: Date;
     revocadaEn: Date | null;
+    motivoRevocacion: "inactividad" | "duracion_maxima" | null;
 }
 
 const AHORA = new Date("2026-12-16T12:00:00.000Z");
@@ -42,6 +43,7 @@ function crearSesionMock(overrides: Partial<SesionMock> = {}): SesionMock {
         ultimaActividad: new Date(AHORA.getTime() - 2 * 60_000),
         expiraEn: new Date(AHORA.getTime() + 6 * 60 * 60_000),
         revocadaEn: null,
+        motivoRevocacion: null,
         ...overrides
     };
 }
@@ -93,7 +95,8 @@ describe("sesiones persistentes individuales", () => {
             usuarioId: sesion.usuarioId,
             ultimaActividad: sesion.ultimaActividad,
             expiraEn: sesion.expiraEn,
-            revocadaEn: sesion.revocadaEn
+            revocadaEn: sesion.revocadaEn,
+            motivoRevocacion: sesion.motivoRevocacion
         });
         expect(prisma.sesionUsuario.findUnique).toHaveBeenCalledWith({
             where: { id: SESION_ID },
@@ -102,7 +105,8 @@ describe("sesiones persistentes individuales", () => {
                 usuarioId: true,
                 ultimaActividad: true,
                 expiraEn: true,
-                revocadaEn: true
+                revocadaEn: true,
+                motivoRevocacion: true
             }
         });
     });
@@ -130,13 +134,29 @@ describe("sesiones persistentes individuales", () => {
                     }
                 ]
             },
-            data: { revocadaEn: AHORA }
+            data: { revocadaEn: AHORA, motivoRevocacion: "inactividad" }
         });
 
         updateMany.mockResolvedValue({ count: 1 });
         await expect(
-            revocarSesionPersistenteSiExpirada(SESION_ID, USUARIO_ID, AHORA)
+            revocarSesionPersistenteSiExpirada(SESION_ID, USUARIO_ID, AHORA, "duracion_maxima")
         ).resolves.toBe(true);
+    });
+
+    it("persiste el motivo real en la misma guarda atómica de expiración", async () => {
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        vi.mocked(prisma.sesionUsuario.updateMany).mockImplementation(updateMany);
+
+        await expect(
+            revocarSesionPersistenteSiExpirada(SESION_ID, USUARIO_ID, AHORA, "inactividad")
+        ).resolves.toBe(true);
+
+        expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: {
+                revocadaEn: AHORA,
+                motivoRevocacion: "inactividad"
+            }
+        }));
     });
 
     it("renueva una sesión válida cuando han pasado al menos sesenta segundos", async () => {
@@ -328,7 +348,7 @@ describe("sesiones persistentes individuales", () => {
 
         expect(updateMany).toHaveBeenCalledWith({
             where: { id: SESION_ID, usuarioId: USUARIO_ID, revocadaEn: null },
-            data: { revocadaEn: expect.any(Date) }
+            data: { revocadaEn: expect.any(Date), motivoRevocacion: null }
         });
     });
 
@@ -340,7 +360,7 @@ describe("sesiones persistentes individuales", () => {
 
         expect(updateMany).toHaveBeenCalledWith({
             where: { id: SESION_ID, revocadaEn: null },
-            data: { revocadaEn: expect.any(Date) }
+            data: { revocadaEn: expect.any(Date), motivoRevocacion: null }
         });
     });
 
@@ -352,7 +372,7 @@ describe("sesiones persistentes individuales", () => {
 
         expect(updateMany).toHaveBeenCalledWith({
             where: { id: SESION_ID, usuarioId: "", revocadaEn: null },
-            data: { revocadaEn: expect.any(Date) }
+            data: { revocadaEn: expect.any(Date), motivoRevocacion: null }
         });
     });
 });

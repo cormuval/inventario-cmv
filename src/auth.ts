@@ -55,29 +55,56 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             return true;
         },
         async jwt({ token, user, trigger }) {
+            if (token.cierrePendiente === true) {
+                return crearTokenCierrePendiente(token);
+            }
+
             if (
                 typeof token.sesionExpiraEnMs === "number" &&
                 Date.now() >= token.sesionExpiraEnMs
             ) {
-                return null;
+                return crearTokenCierrePendiente(token);
             }
 
             if (token.sesionId && typeof token.sesionExpiraEnMs !== "number") {
                 const sesionPersistente = await prisma.sesionUsuario.findUnique({
                     where: { id: token.sesionId },
-                    select: { usuarioId: true, expiraEn: true, revocadaEn: true }
+                    select: {
+                        usuarioId: true,
+                        expiraEn: true,
+                        revocadaEn: true,
+                        motivoRevocacion: true
+                    }
                 });
 
                 if (
                     !sesionPersistente ||
-                    (token.idUser && sesionPersistente.usuarioId !== token.idUser) ||
-                    sesionPersistente.revocadaEn !== null
+                    (token.idUser && sesionPersistente.usuarioId !== token.idUser)
                 ) {
                     return null;
                 }
 
+                if (sesionPersistente.revocadaEn !== null) {
+                    if (
+                        sesionPersistente.motivoRevocacion !== "inactividad" &&
+                        sesionPersistente.motivoRevocacion !== "duracion_maxima"
+                    ) {
+                        return null;
+                    }
+
+                    return crearTokenCierrePendiente({
+                        ...token,
+                        idUser: token.idUser ?? sesionPersistente.usuarioId,
+                        sesionExpiraEnMs: sesionPersistente.expiraEn.getTime()
+                    });
+                }
+
                 if (Date.now() >= sesionPersistente.expiraEn.getTime()) {
-                    return null;
+                    return crearTokenCierrePendiente({
+                        ...token,
+                        idUser: token.idUser ?? sesionPersistente.usuarioId,
+                        sesionExpiraEnMs: sesionPersistente.expiraEn.getTime()
+                    });
                 }
 
                 token.sesionExpiraEnMs = sesionPersistente.expiraEn.getTime();
@@ -131,16 +158,42 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             return token;
         },
         session({ session, token }) {
+            const cierrePendiente = token.cierrePendiente === true;
+
             session.user.id = token.idUser ?? "";
-            session.user.nombre = token.nombre ?? "";
-            session.user.apPaterno = token.apPaterno ?? "";
-            session.user.rol = token.rol ?? "";
-            session.user.centroId = token.centroId ?? "";
-            session.user.bodegaId = token.bodegaId ?? null;
-            session.user.email = token.email ?? session.user.email;
+            session.user.nombre = cierrePendiente ? "" : token.nombre ?? "";
+            session.user.apPaterno = cierrePendiente ? "" : token.apPaterno ?? "";
+            session.user.rol = cierrePendiente ? "" : token.rol ?? "";
+            session.user.centroId = cierrePendiente ? "" : token.centroId ?? "";
+            session.user.bodegaId = cierrePendiente ? null : token.bodegaId ?? null;
+            session.user.email = cierrePendiente ? "" : token.email ?? session.user.email;
             session.sesionId = token.sesionId;
+            session.cierrePendiente = cierrePendiente;
 
             return session;
         }
     }
 });
+
+function crearTokenCierrePendiente<T extends {
+    idUser?: string;
+    sesionId?: string;
+    sesionExpiraEnMs?: number;
+}>(token: T): T | null {
+    if (
+        typeof token.idUser !== "string" ||
+        token.idUser.length === 0 ||
+        typeof token.sesionId !== "string" ||
+        token.sesionId.length === 0 ||
+        typeof token.sesionExpiraEnMs !== "number"
+    ) {
+        return null;
+    }
+
+    return {
+        idUser: token.idUser,
+        sesionId: token.sesionId,
+        sesionExpiraEnMs: token.sesionExpiraEnMs,
+        cierrePendiente: true
+    } as unknown as T;
+}

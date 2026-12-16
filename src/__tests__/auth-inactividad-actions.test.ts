@@ -121,11 +121,71 @@ describe("acciones de inactividad de sesión", () => {
         expect(revokeExpiredMock).toHaveBeenCalledWith(
             "sesion-1",
             "usuario-1",
-            expect.any(Date)
+            expect.any(Date),
+            "duracion_maxima"
         );
         expect(signOutMock).toHaveBeenCalledWith({
-            redirectTo: "/auth/login?error=sesion_duracion_maxima"
+            redirect: false
         });
+    });
+
+    it("confirma y revoca exactamente al máximo absoluto sin navegar desde la acción", async () => {
+        vi.spyOn(Date, "now").mockReturnValue(EXPIRACION_ABSOLUTA.getTime());
+        readSessionMock.mockResolvedValueOnce({
+            id: "sesion-1",
+            usuarioId: "usuario-1",
+            ultimaActividad: ULTIMA_ACTIVIDAD,
+            expiraEn: EXPIRACION_ABSOLUTA,
+            revocadaEn: null,
+            motivoRevocacion: null
+        });
+        revokeExpiredMock.mockResolvedValueOnce(true);
+
+        await expect(cerrarSesionPorExpiracion("inactividad")).resolves.toEqual({
+            estado: "cerrada",
+            motivo: "duracion_maxima"
+        });
+
+        expect(revokeExpiredMock).toHaveBeenCalledWith(
+            "sesion-1",
+            "usuario-1",
+            expect.any(Date),
+            "duracion_maxima"
+        );
+        expect(signOutMock).toHaveBeenCalledWith({ redirect: false });
+    });
+
+    it("recupera el motivo de expiración confirmado aunque otra pestaña ya revocó la sesión", async () => {
+        readSessionMock.mockResolvedValueOnce({
+            id: "sesion-1",
+            usuarioId: "usuario-1",
+            ultimaActividad: ULTIMA_ACTIVIDAD,
+            expiraEn: EXPIRACION_ABSOLUTA,
+            revocadaEn: new Date("2026-12-16T12:06:00.000Z"),
+            motivoRevocacion: "duracion_maxima"
+        });
+
+        await expect(cerrarSesionPorExpiracion("inactividad")).resolves.toEqual({
+            estado: "cerrada",
+            motivo: "duracion_maxima"
+        });
+        expect(signOutMock).toHaveBeenCalledWith({ redirect: false });
+    });
+
+    it("mantiene una revocación manual como sesión inválida sin motivo de expiración", async () => {
+        readSessionMock.mockResolvedValueOnce({
+            id: "sesion-1",
+            usuarioId: "usuario-1",
+            ultimaActividad: ULTIMA_ACTIVIDAD,
+            expiraEn: EXPIRACION_ABSOLUTA,
+            revocadaEn: new Date("2026-12-16T12:06:00.000Z"),
+            motivoRevocacion: null
+        });
+
+        await expect(cerrarSesionPorExpiracion("inactividad")).resolves.toEqual({
+            estado: "invalida"
+        });
+        expect(signOutMock).toHaveBeenCalledWith({ redirect: false });
     });
 
     it("revoca una sesión inactiva aunque el cliente haya enviado el motivo equivocado", async () => {
@@ -143,7 +203,7 @@ describe("acciones de inactividad de sesión", () => {
         });
 
         expect(signOutMock).toHaveBeenCalledWith({
-            redirectTo: "/auth/login?error=sesion_inactividad"
+            redirect: false
         });
     });
 
@@ -167,9 +227,14 @@ describe("acciones de inactividad de sesión", () => {
         await cerrarSesionPorExpiracion("inactividad");
 
         expect(contextMock).not.toHaveBeenCalled();
-        expect(revokeExpiredMock).toHaveBeenCalledWith("sesion-1", "usuario-1", expect.any(Date));
+        expect(revokeExpiredMock).toHaveBeenCalledWith(
+            "sesion-1",
+            "usuario-1",
+            expect.any(Date),
+            "inactividad"
+        );
         expect(signOutMock).toHaveBeenCalledWith({
-            redirectTo: "/auth/login?error=sesion_inactividad"
+            redirect: false
         });
         expect(orden).toEqual(["revocar", "signOut"]);
     });
@@ -194,7 +259,7 @@ describe("acciones de inactividad de sesión", () => {
         await cerrarSesionPorExpiracion("duracion_maxima");
 
         expect(signOutMock).toHaveBeenCalledWith({
-            redirectTo: "/auth/login?error=sesion_duracion_maxima"
+            redirect: false
         });
     });
 

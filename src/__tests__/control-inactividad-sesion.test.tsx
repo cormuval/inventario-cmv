@@ -59,6 +59,8 @@ class CanalFallaDespuesDelMontaje extends CanalFalso {
 const AHORA = new Date("2026-12-16T12:00:00.000Z").getTime();
 const INACTIVIDAD = 30 * 60 * 1_000;
 const OCHO_HORAS = 8 * 60 * 60 * 1_000;
+const ubicacionOriginal = Object.getOwnPropertyDescriptor(window, "location");
+let asignarUbicacion: ReturnType<typeof vi.fn>;
 
 function estadoInicial(overrides: Partial<EstadoActividadCliente> = {}): EstadoActividadCliente {
     return {
@@ -83,6 +85,11 @@ describe("ControlInactividadSesion", () => {
         vi.clearAllMocks();
         pathname = "/";
         CanalFalso.instancias = [];
+        asignarUbicacion = vi.fn();
+        Object.defineProperty(window, "location", {
+            configurable: true,
+            value: { ...window.location, assign: asignarUbicacion }
+        });
         vi.stubGlobal("BroadcastChannel", CanalFalso);
         registrarActividadMock.mockResolvedValue(estadoInicial({
             servidorAhoraMs: AHORA + 1_000,
@@ -94,6 +101,9 @@ describe("ControlInactividadSesion", () => {
     });
 
     afterEach(() => {
+        if (ubicacionOriginal) {
+            Object.defineProperty(window, "location", ubicacionOriginal);
+        }
         vi.unstubAllGlobals();
         vi.useRealTimers();
     });
@@ -305,6 +315,67 @@ describe("ControlInactividadSesion", () => {
         await flushPromises();
         expect(cerrarExpiracionMock).toHaveBeenCalledTimes(2);
         expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
+
+    it("difunde después de confirmar el servidor y navega solo después de difundir", async () => {
+        vi.stubGlobal("BroadcastChannel", undefined);
+        const orden: string[] = [];
+        cerrarExpiracionMock
+            .mockImplementationOnce(async () => {
+                orden.push("confirmar");
+                return { estado: "cerrada", motivo: "inactividad" };
+            });
+        vi.spyOn(Storage.prototype, "setItem").mockImplementation((_clave, valor) => {
+            const mensaje = JSON.parse(valor);
+            if (mensaje.tipo === "cierre") {
+                orden.push("difundir");
+            }
+        });
+        asignarUbicacion.mockImplementation(() => orden.push("navegar"));
+
+        render(
+            <ControlInactividadSesion
+                estadoInicial={estadoInicial({ inactividadExpiraEnMs: AHORA + 1_000 })}
+            />
+        );
+
+        act(() => {
+            vi.advanceTimersByTime(1_000);
+        });
+        await flushPromises();
+
+        expect(orden).toEqual(["confirmar", "difundir", "navegar"]);
+        expect(asignarUbicacion).toHaveBeenCalledWith("/auth/login?error=sesion_inactividad");
+    });
+
+    it("conserva la intención de difusión al reintentar el cierre automático", async () => {
+        vi.stubGlobal("BroadcastChannel", undefined);
+        cerrarExpiracionMock
+            .mockRejectedValueOnce(new Error("sin red"))
+            .mockResolvedValueOnce({ estado: "cerrada", motivo: "inactividad" });
+        const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => undefined);
+
+        render(
+            <ControlInactividadSesion
+                estadoInicial={estadoInicial({ inactividadExpiraEnMs: AHORA + 1_000 })}
+            />
+        );
+
+        act(() => {
+            vi.advanceTimersByTime(1_000);
+        });
+        await flushPromises();
+        act(() => {
+            vi.advanceTimersByTime(1_000);
+        });
+        await flushPromises();
+
+        const cierres = setItem.mock.calls
+            .filter(([clave]) => clave === "inventario-aps-inactividad-v1")
+            .map(([, valor]) => JSON.parse(valor));
+        expect(cierres).toEqual([
+            { version: 1, tipo: "cierre", motivo: "inactividad" }
+        ]);
     });
 
     it("no duplica el cierre automático mientras la acción está in-flight", async () => {

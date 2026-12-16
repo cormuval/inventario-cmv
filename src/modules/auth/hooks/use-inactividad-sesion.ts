@@ -4,8 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 // config
 import {
+    CODIGO_CIERRE_SESION,
     INACTIVIDAD_SESION_SEGUNDOS,
-    INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS
+    INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS,
+    RUTA_LOGIN
 } from "@/config/auth";
 
 // actions
@@ -81,6 +83,16 @@ function esMensajeSincronizacion(valor: unknown): valor is MensajeSincronizacion
     return mensaje.tipo === "cierre_manual" || esMotivoCierre(mensaje.motivo);
 }
 
+function navegarTrasCierre(motivo: MotivoCierreSesion | null): void {
+    const codigo = motivo === "inactividad"
+        ? CODIGO_CIERRE_SESION.INACTIVIDAD
+        : motivo === "duracion_maxima"
+          ? CODIGO_CIERRE_SESION.DURACION_MAXIMA
+          : CODIGO_CIERRE_SESION.INVALIDA;
+
+    window.location.assign(`${RUTA_LOGIN}?error=${codigo}`);
+}
+
 export function useInactividadSesion(
     estadoInicial: EstadoActividadCliente,
     pathname?: string
@@ -100,6 +112,7 @@ export function useInactividadSesion(
     const cierreEnCursoRef = useRef(false);
     const cierreConfirmadoRef = useRef(false);
     const cierreDifundidoRef = useRef(false);
+    const cierreDifusionSolicitadaRef = useRef(false);
     const cierreReintentosRef = useRef(0);
     const cierreReintentoTimerRef = useRef<number | null>(null);
     const ejecutarCierreExpiracionRef = useRef<
@@ -158,6 +171,10 @@ export function useInactividadSesion(
                 return;
             }
 
+            if (difundir) {
+                cierreDifusionSolicitadaRef.current = true;
+            }
+
             expiracionIniciadaRef.current = true;
             if (cierreReintentoTimerRef.current !== null) {
                 window.clearTimeout(cierreReintentoTimerRef.current);
@@ -174,6 +191,7 @@ export function useInactividadSesion(
                         const estadoFresco = aplicarEstado(resultado.estadoActividad);
                         expiracionIniciadaRef.current = false;
                         cierreDifundidoRef.current = false;
+                        cierreDifusionSolicitadaRef.current = false;
                         cierreReintentosRef.current = 0;
                         cierreEnCursoRef.current = false;
                         if (montadoRef.current) {
@@ -189,7 +207,7 @@ export function useInactividadSesion(
 
                     if (
                         resultado?.estado === "cerrada" &&
-                        difundir &&
+                        cierreDifusionSolicitadaRef.current &&
                         !cierreDifundidoRef.current
                     ) {
                         cierreDifundidoRef.current = true;
@@ -202,6 +220,10 @@ export function useInactividadSesion(
                         setCierreEnCurso(false);
                         setCierreError(false);
                         setCierreConfirmado(true);
+                    }
+
+                    if (resultado?.estado === "cerrada" || resultado?.estado === "invalida") {
+                        navegarTrasCierre(resultado?.estado === "cerrada" ? motivoConfirmado : null);
                     }
                 })
                 .catch(() => {
@@ -219,7 +241,11 @@ export function useInactividadSesion(
                         cierreReintentosRef.current += 1;
                         cierreReintentoTimerRef.current = window.setTimeout(() => {
                             cierreReintentoTimerRef.current = null;
-                            ejecutarCierreExpiracionRef.current(motivo, false, true);
+                            ejecutarCierreExpiracionRef.current(
+                                motivo,
+                                cierreDifusionSolicitadaRef.current,
+                                true
+                            );
                         }, REINTENTO_CIERRE_MS);
                     }
                 });

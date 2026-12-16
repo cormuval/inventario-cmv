@@ -58,12 +58,21 @@ export async function obtenerMotivoCierreSesion(): Promise<CodigoCierreSesion | 
             usuarioId: true,
             ultimaActividad: true,
             expiraEn: true,
-            revocadaEn: true
+            revocadaEn: true,
+            motivoRevocacion: true
         }
     });
 
-    if (!sesion || sesion.usuarioId !== usuarioId || sesion.revocadaEn !== null) {
+    if (!sesion || sesion.usuarioId !== usuarioId) {
         return null;
+    }
+
+    if (sesion.revocadaEn !== null) {
+        return sesion.motivoRevocacion === "inactividad"
+            ? CODIGO_CIERRE_SESION.INACTIVIDAD
+            : sesion.motivoRevocacion === "duracion_maxima"
+              ? CODIGO_CIERRE_SESION.DURACION_MAXIMA
+              : null;
     }
 
     const ahoraMs = Date.now();
@@ -91,6 +100,10 @@ export async function obtenerContextoSesion(
     const email = normalizarEmail(session?.user?.email);
     const usuarioId = session?.user?.id;
     const sesionId = session?.sesionId;
+
+    if (session?.cierrePendiente === true) {
+        return null;
+    }
 
     if (
         email.length === 0 ||

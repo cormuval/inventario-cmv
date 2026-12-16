@@ -17,8 +17,11 @@ export interface EstadoSesionPersistente {
     expiraEn: Date;
 }
 
+export type MotivoRevocacionSesion = "inactividad" | "duracion_maxima";
+
 export interface EstadoSesionPersistenteCompleto extends EstadoSesionPersistente {
     revocadaEn: Date | null;
+    motivoRevocacion: MotivoRevocacionSesion | null;
 }
 
 interface RegistroSesion {
@@ -27,6 +30,7 @@ interface RegistroSesion {
     ultimaActividad: Date;
     expiraEn: Date;
     revocadaEn: Date | null;
+    motivoRevocacion: string | null;
 }
 
 interface ResultadoRenovacionEnCarrera {
@@ -45,7 +49,12 @@ function aEstadoSesion(sesion: RegistroSesion): EstadoSesionPersistente {
 function aEstadoSesionCompleto(sesion: RegistroSesion): EstadoSesionPersistenteCompleto {
     return {
         ...aEstadoSesion(sesion),
-        revocadaEn: sesion.revocadaEn
+        revocadaEn: sesion.revocadaEn,
+        motivoRevocacion:
+            sesion.motivoRevocacion === "inactividad" ||
+            sesion.motivoRevocacion === "duracion_maxima"
+                ? sesion.motivoRevocacion
+                : null
     };
 }
 
@@ -60,7 +69,8 @@ export async function obtenerSesionPersistente(
             usuarioId: true,
             ultimaActividad: true,
             expiraEn: true,
-            revocadaEn: true
+            revocadaEn: true,
+            motivoRevocacion: true
         }
     });
 
@@ -179,7 +189,7 @@ export async function revocarSesionPersistente(
                 ...(usuarioId !== undefined ? { usuarioId } : {}),
                 revocadaEn: null
             },
-            data: { revocadaEn: new Date() }
+            data: { revocadaEn: new Date(), motivoRevocacion: null }
         });
     });
 }
@@ -188,7 +198,8 @@ export async function revocarSesionPersistente(
 export async function revocarSesionPersistenteSiExpirada(
     sesionId: string,
     usuarioId: string,
-    ahora: Date = new Date()
+    ahora: Date = new Date(),
+    motivo: MotivoRevocacionSesion = "inactividad"
 ): Promise<boolean> {
     const corteInactividad = new Date(
         ahora.getTime() - INACTIVIDAD_SESION_SEGUNDOS * 1_000
@@ -203,7 +214,7 @@ export async function revocarSesionPersistenteSiExpirada(
                 { ultimaActividad: { lte: corteInactividad } }
             ]
         },
-        data: { revocadaEn: ahora }
+        data: { revocadaEn: ahora, motivoRevocacion: motivo }
     });
 
     return resultado.count > 0;

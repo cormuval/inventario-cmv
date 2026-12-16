@@ -20,6 +20,18 @@ describe("middleware de sesiones persistentes", () => {
         expect(jwt({ token: { sesionExpiraEnMs: Date.now() - 1 } } as never)).toBeNull();
     });
 
+    it("no autoriza rutas de negocio mientras queda pendiente confirmar un cierre", () => {
+        const resultado = autorizado({
+            auth: {
+                user: { id: "usuario-1" },
+                cierrePendiente: true
+            } as never,
+            request: request("http://localhost/stock")
+        });
+
+        expect(resultado).toBe(false);
+    });
+
     it("deja cargar el login con una causa de cierre aunque el JWT heredado aún tenga usuario", () => {
         const resultado = autorizado({
             auth: { user: { id: "usuario-1" } } as never,

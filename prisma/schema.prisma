@@ -91,6 +91,7 @@ model SesionUsuario {
     ultimaActividad DateTime  @map("Ultima_Actividad")
     expiraEn        DateTime  @map("Expira_En")
     revocadaEn      DateTime? @map("Revocada_En")
+    motivoRevocacion String?  @map("Motivo_Revocacion") @db.VarChar(32)
     usuario         Usuario   @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
 
     @@index([usuarioId])

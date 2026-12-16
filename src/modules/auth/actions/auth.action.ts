@@ -2,7 +2,6 @@
 
 // config
 import {
-    CODIGO_CIERRE_SESION,
     INACTIVIDAD_SESION_SEGUNDOS,
     RUTA_INICIO,
     RUTA_LOGIN
@@ -14,14 +13,15 @@ import {
     obtenerSesionPersistente,
     revocarSesionPersistente,
     revocarSesionPersistenteSiExpirada,
-    type EstadoSesionPersistenteCompleto
+    type EstadoSesionPersistenteCompleto,
+    type MotivoRevocacionSesion
 } from "@/modules/auth/lib/sesion-persistente";
 import { obtenerContextoSesion } from "@/shared/lib/auth";
 
 // types
 import type { Session } from "next-auth";
 
-export type MotivoCierreSesion = "inactividad" | "duracion_maxima";
+export type MotivoCierreSesion = MotivoRevocacionSesion;
 
 export interface EstadoActividadCliente {
     servidorAhoraMs: number;
@@ -37,11 +37,6 @@ export type ResultadoCierreSesionPorExpiracion =
 
 const ERROR_SESION_NO_VALIDA =
     "Sesion no valida. Vuelve a iniciar sesion con tu cuenta institucional.";
-
-const CODIGOS_POR_MOTIVO: Record<MotivoCierreSesion, string> = {
-    inactividad: CODIGO_CIERRE_SESION.INACTIVIDAD,
-    duracion_maxima: CODIGO_CIERRE_SESION.DURACION_MAXIMA
-};
 
 function obtenerMotivoVencimiento(
     sesion: EstadoSesionPersistenteCompleto,
@@ -59,6 +54,15 @@ function obtenerMotivoVencimiento(
     }
 
     return null;
+}
+
+function obtenerMotivoRevocacionConfirmado(
+    sesion: EstadoSesionPersistenteCompleto
+): MotivoCierreSesion | null {
+    return sesion.motivoRevocacion === "inactividad" ||
+        sesion.motivoRevocacion === "duracion_maxima"
+        ? sesion.motivoRevocacion
+        : null;
 }
 
 function estaActiva(sesion: EstadoSesionPersistenteCompleto, ahoraMs: number): boolean {
@@ -101,6 +105,11 @@ async function revocarSesionActual(): Promise<void> {
     if (tieneIdentidadSesion(session)) {
         await revocarSesionPersistente(session.sesionId, session.user.id);
     }
+}
+
+/** Limpia la cookie de Auth.js sin decidir la navegación del cliente. */
+async function limpiarSesionSinNavegar(): Promise<void> {
+    await signOut({ redirect: false });
 }
 
 /** Inicia el flujo de OAuth con Google. */
@@ -147,20 +156,25 @@ export async function cerrarSesionPorExpiracion(
     const session = await auth();
 
     if (!tieneIdentidadSesion(session)) {
-        await signOut({ redirectTo: RUTA_LOGIN });
+        await limpiarSesionSinNavegar();
         return { estado: "invalida" };
     }
 
     const ahora = new Date(Date.now());
     let sesionPersistente = await obtenerSesionPersistente(session.sesionId);
 
-    if (
-        !sesionPersistente ||
-        sesionPersistente.usuarioId !== session.user.id ||
-        sesionPersistente.revocadaEn !== null
-    ) {
-        await signOut({ redirectTo: RUTA_LOGIN });
+    if (!sesionPersistente || sesionPersistente.usuarioId !== session.user.id) {
+        await limpiarSesionSinNavegar();
         return { estado: "invalida" };
+    }
+
+    if (sesionPersistente.revocadaEn !== null) {
+        const motivoConfirmado = obtenerMotivoRevocacionConfirmado(sesionPersistente);
+
+        await limpiarSesionSinNavegar();
+        return motivoConfirmado
+            ? { estado: "cerrada", motivo: motivoConfirmado }
+            : { estado: "invalida" };
     }
 
     let motivoReal = obtenerMotivoVencimiento(sesionPersistente, ahora.getTime());
@@ -175,7 +189,8 @@ export async function cerrarSesionPorExpiracion(
     const revocada = await revocarSesionPersistenteSiExpirada(
         session.sesionId,
         session.user.id,
-        ahora
+        ahora,
+        motivoReal
     );
 
     if (!revocada) {
@@ -190,13 +205,19 @@ export async function cerrarSesionPorExpiracion(
         }
 
         if (sesionPersistente) {
+            if (sesionPersistente.revocadaEn !== null) {
+                const motivoConfirmado = obtenerMotivoRevocacionConfirmado(sesionPersistente);
+                await limpiarSesionSinNavegar();
+                return motivoConfirmado
+                    ? { estado: "cerrada", motivo: motivoConfirmado }
+                    : { estado: "invalida" };
+            }
+
             motivoReal = obtenerMotivoVencimiento(sesionPersistente, ahoraPosterior) ?? motivoReal;
         }
     }
 
-    await signOut({
-        redirectTo: `${RUTA_LOGIN}?error=${CODIGOS_POR_MOTIVO[motivoReal]}`
-    });
+    await limpiarSesionSinNavegar();
 
     return { estado: "cerrada", motivo: motivoReal };
 }

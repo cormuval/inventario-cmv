@@ -101,7 +101,7 @@ describe("integración de inactividad con Auth.js", () => {
         });
     });
 
-    it("rechaza el JWT cuando alcanza su marca absoluta inmutable", async () => {
+    it("mantiene una identidad limitada cuando alcanza su marca absoluta inmutable", async () => {
         await expect(
             callbacks().jwt({
                 token: {
@@ -111,9 +111,40 @@ describe("integración de inactividad con Auth.js", () => {
                     sesionExpiraEnMs: AHORA.getTime() - 1
                 }
             })
-        ).resolves.toBeNull();
+        ).resolves.toMatchObject({
+            idUser: usuarioActivo.id,
+            sesionId: sesionPersistente.id,
+            cierrePendiente: true
+        });
 
         expect(prismaMock.usuario.findUnique).not.toHaveBeenCalled();
+    });
+
+    it("conserva una identidad limitada para confirmar el cierre justo al máximo absoluto", async () => {
+        const token = await callbacks().jwt({
+            token: {
+                email: usuarioActivo.email,
+                idUser: usuarioActivo.id,
+                nombre: usuarioActivo.nombre,
+                apPaterno: usuarioActivo.apPaterno,
+                rol: usuarioActivo.rolId,
+                centroId: usuarioActivo.centroId,
+                bodegaId: usuarioActivo.bodegaId,
+                sesionId: sesionPersistente.id,
+                sesionExpiraEnMs: AHORA.getTime()
+            }
+        });
+
+        expect(token).toMatchObject({
+            idUser: usuarioActivo.id,
+            sesionId: sesionPersistente.id,
+            sesionExpiraEnMs: AHORA.getTime(),
+            cierrePendiente: true
+        });
+        expect(token).not.toMatchObject({
+            email: usuarioActivo.email,
+            rol: usuarioActivo.rolId
+        });
     });
 
     it("completa la marca absoluta de un JWT legado desde la sesión persistente", async () => {
@@ -134,7 +165,12 @@ describe("integración de inactividad con Auth.js", () => {
         expect(token).toMatchObject({ sesionExpiraEnMs: sesionPersistente.expiraEn.getTime() });
         expect(prismaMock.sesionUsuario.findUnique).toHaveBeenCalledWith({
             where: { id: sesionPersistente.id },
-            select: { usuarioId: true, expiraEn: true, revocadaEn: true }
+            select: {
+                usuarioId: true,
+                expiraEn: true,
+                revocadaEn: true,
+                motivoRevocacion: true
+            }
         });
     });
 
@@ -237,6 +273,17 @@ describe("integración de inactividad con Auth.js", () => {
         ["usuario dueño distinto", { user: { id: "otro-usuario", email: usuarioActivo.email }, sesionId: sesionPersistente.id }]
     ])("rechaza contexto %s", async (_caso, sesion) => {
         authMock.mockResolvedValue(sesion);
+
+        await expect(obtenerContextoSesion()).resolves.toBeNull();
+        expect(persistentMocks.validarYRenovarSesion).not.toHaveBeenCalled();
+    });
+
+    it("rechaza explícitamente la identidad limitada de cierre para operaciones de negocio", async () => {
+        authMock.mockResolvedValue({
+            user: { id: usuarioActivo.id, email: usuarioActivo.email },
+            sesionId: sesionPersistente.id,
+            cierrePendiente: true
+        });
 
         await expect(obtenerContextoSesion()).resolves.toBeNull();
         expect(persistentMocks.validarYRenovarSesion).not.toHaveBeenCalled();
