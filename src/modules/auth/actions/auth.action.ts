@@ -69,6 +69,21 @@ function obtenerMotivoRevocacionConfirmado(
         : null;
 }
 
+function normalizarClaveCierre(claveCierre: string | undefined): string | null {
+    return typeof claveCierre === "string" &&
+        claveCierre.length > 0 &&
+        claveCierre.length <= 64
+        ? claveCierre
+        : null;
+}
+
+function esRevocacionPropia(
+    sesion: EstadoSesionPersistenteCompleto,
+    claveCierre: string | null
+): boolean {
+    return claveCierre !== null && sesion.claveCierre === claveCierre;
+}
+
 function estaActiva(sesion: EstadoSesionPersistenteCompleto, ahoraMs: number): boolean {
     return (
         sesion.revocadaEn === null &&
@@ -151,12 +166,14 @@ export async function registrarActividadSesion(): Promise<EstadoActividadCliente
 
 /** Revoca y cierra una sesión por uno de los dos motivos permitidos. */
 export async function cerrarSesionPorExpiracion(
-    motivo: MotivoCierreSesion
+    motivo: MotivoCierreSesion,
+    claveCierre?: string
 ): Promise<ResultadoCierreSesionPorExpiracion> {
     if (motivo !== "inactividad" && motivo !== "duracion_maxima") {
         throw new Error("Motivo de cierre de sesión no válido.");
     }
 
+    const claveCierreNormalizada = normalizarClaveCierre(claveCierre);
     const session = await auth();
 
     if (!tieneIdentidadSesion(session)) {
@@ -177,7 +194,13 @@ export async function cerrarSesionPorExpiracion(
 
         await limpiarSesionSinNavegar();
         return motivoConfirmado
-            ? { estado: "cerrada", motivo: motivoConfirmado, revocacion: "previa" }
+            ? {
+                  estado: "cerrada",
+                  motivo: motivoConfirmado,
+                  revocacion: esRevocacionPropia(sesionPersistente, claveCierreNormalizada)
+                      ? "propia"
+                      : "previa"
+              }
             : { estado: "invalida" };
     }
 
@@ -190,12 +213,20 @@ export async function cerrarSesionPorExpiracion(
         };
     }
 
-    const revocada = await revocarSesionPersistenteSiExpirada(
-        session.sesionId,
-        session.user.id,
-        ahora,
-        motivoReal
-    );
+    const revocada = claveCierreNormalizada
+        ? await revocarSesionPersistenteSiExpirada(
+              session.sesionId,
+              session.user.id,
+              ahora,
+              motivoReal,
+              claveCierreNormalizada
+          )
+        : await revocarSesionPersistenteSiExpirada(
+              session.sesionId,
+              session.user.id,
+              ahora,
+              motivoReal
+          );
 
     if (!revocada) {
         sesionPersistente = await obtenerSesionPersistente(session.sesionId);
@@ -213,7 +244,16 @@ export async function cerrarSesionPorExpiracion(
                 const motivoConfirmado = obtenerMotivoRevocacionConfirmado(sesionPersistente);
                 await limpiarSesionSinNavegar();
                 return motivoConfirmado
-                    ? { estado: "cerrada", motivo: motivoConfirmado, revocacion: "previa" }
+                    ? {
+                          estado: "cerrada",
+                          motivo: motivoConfirmado,
+                          revocacion: esRevocacionPropia(
+                              sesionPersistente,
+                              claveCierreNormalizada
+                          )
+                              ? "propia"
+                              : "previa"
+                      }
                     : { estado: "invalida" };
             }
 

@@ -120,3 +120,42 @@ GREEN: 4 archivos, 69 pruebas PASS.
 ## Commit de la corrección
 
 `corregir-concurrencia-y-ventana-tecnica-del-cierre`.
+
+## Corrección de revisión: idempotencia del cierre automático
+
+- `Sesion_Usuario` ahora persiste `Clave_Cierre`, con la migración
+  `20261216173000_clave_cierre_sesion`. El controlador genera una clave
+  aleatoria estable durante su ciclo de vida y la reutiliza en los reintentos.
+- La revocación atómica guarda la clave junto con el motivo. Si la primera
+  respuesta se pierde después de confirmar la fila, el mismo emisor recupera
+  `revocacion: "propia"` al reintentar y puede completar la difusión una sola
+  vez. Otra pestaña, con una clave diferente, recibe `revocacion: "previa"`,
+  conserva el motivo y cierra sin difundir.
+- La revocación manual limpia `Clave_Cierre`, manteniendo la operación manual
+  genérica y evitando que una clave antigua pueda reclamar propiedad.
+
+### TDD de la corrección
+
+```text
+RED: las pruebas demostraron que una respuesta perdida después de revocar no
+podía recuperar la propiedad; además, los reintentos no conservaban clave y
+las pestañas concurrentes no distinguían al ganador.
+GREEN: la misma clave recupera la propiedad tras la respuesta perdida; una
+clave distinta queda como previa y la difusión se ejecuta exactamente una vez.
+```
+
+## Verificación de esta ronda
+
+| Comando | Resultado |
+| --- | --- |
+| `npx.cmd vitest run src/__tests__/sesion-persistente.test.ts src/__tests__/auth-inactividad-actions.test.ts src/__tests__/control-inactividad-sesion.test.tsx` | PASS: 3 archivos, 63 pruebas. |
+| `npx.cmd prisma validate` | PASS. |
+| `npx.cmd prisma generate` | PASS. |
+| `npx.cmd tsc --noEmit --incremental false` | PASS, sin errores TypeScript. |
+| `npm.cmd test` | PASS: 100 archivos, 773 pruebas. |
+| `npm.cmd run build` | PASS: compilación, tipos, páginas estáticas y trazas. |
+| `git diff --check` | PASS, sin errores de espacios. |
+
+## Commit de esta ronda
+
+`corregir-idempotencia-del-cierre-automatico`.

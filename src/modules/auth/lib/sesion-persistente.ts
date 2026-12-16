@@ -22,6 +22,7 @@ export type MotivoRevocacionSesion = "inactividad" | "duracion_maxima";
 export interface EstadoSesionPersistenteCompleto extends EstadoSesionPersistente {
     revocadaEn: Date | null;
     motivoRevocacion: MotivoRevocacionSesion | null;
+    claveCierre: string | null;
 }
 
 interface RegistroSesion {
@@ -31,6 +32,7 @@ interface RegistroSesion {
     expiraEn: Date;
     revocadaEn: Date | null;
     motivoRevocacion: string | null;
+    claveCierre: string | null;
 }
 
 interface ResultadoRenovacionEnCarrera {
@@ -54,7 +56,8 @@ function aEstadoSesionCompleto(sesion: RegistroSesion): EstadoSesionPersistenteC
             sesion.motivoRevocacion === "inactividad" ||
             sesion.motivoRevocacion === "duracion_maxima"
                 ? sesion.motivoRevocacion
-                : null
+                : null,
+        claveCierre: sesion.claveCierre
     };
 }
 
@@ -70,7 +73,8 @@ export async function obtenerSesionPersistente(
             ultimaActividad: true,
             expiraEn: true,
             revocadaEn: true,
-            motivoRevocacion: true
+            motivoRevocacion: true,
+            claveCierre: true
         }
     });
 
@@ -189,7 +193,7 @@ export async function revocarSesionPersistente(
                 ...(usuarioId !== undefined ? { usuarioId } : {}),
                 revocadaEn: null
             },
-            data: { revocadaEn: new Date(), motivoRevocacion: null }
+            data: { revocadaEn: new Date(), motivoRevocacion: null, claveCierre: null }
         });
     });
 }
@@ -199,7 +203,8 @@ export async function revocarSesionPersistenteSiExpirada(
     sesionId: string,
     usuarioId: string,
     ahora: Date = new Date(),
-    motivo: MotivoRevocacionSesion = "inactividad"
+    motivo: MotivoRevocacionSesion = "inactividad",
+    claveCierre: string | null = null
 ): Promise<boolean> {
     const corteInactividad = new Date(
         ahora.getTime() - INACTIVIDAD_SESION_SEGUNDOS * 1_000
@@ -214,7 +219,7 @@ export async function revocarSesionPersistenteSiExpirada(
                 { ultimaActividad: { lte: corteInactividad } }
             ]
         },
-        data: { revocadaEn: ahora, motivoRevocacion: motivo }
+        data: { revocadaEn: ahora, motivoRevocacion: motivo, claveCierre }
     });
 
     return resultado.count > 0;

@@ -175,7 +175,7 @@ describe("ControlInactividadSesion", () => {
             vi.advanceTimersByTime(30 * 60 * 1_000);
         });
         await flushPromises();
-        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad");
+        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad", expect.any(String));
     });
 
     it("renueva una vez por minuto con click, teclado y navegación, pero ignora mouse y scroll", async () => {
@@ -224,7 +224,7 @@ describe("ControlInactividadSesion", () => {
         await flushPromises();
 
         expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
-        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad");
+        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad", expect.any(String));
         const cargas = setItem.mock.calls
             .filter(([clave]) => clave === "inventario-aps-inactividad-v1")
             .map(([, valor]) => JSON.parse(valor));
@@ -295,7 +295,7 @@ describe("ControlInactividadSesion", () => {
         });
         await flushPromises();
 
-        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad");
+        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad", expect.any(String));
     });
 
     it("mantiene visible el cierre automático y reintenta tras un rechazo", async () => {
@@ -374,6 +374,10 @@ describe("ControlInactividadSesion", () => {
         });
         await flushPromises();
 
+        expect(cerrarExpiracionMock.mock.calls[0]?.[1]).toBe(
+            cerrarExpiracionMock.mock.calls[1]?.[1]
+        );
+        expect(cerrarExpiracionMock.mock.calls[0]?.[1]).toEqual(expect.any(String));
         const cierres = setItem.mock.calls
             .filter(([clave]) => clave === "inventario-aps-inactividad-v1")
             .map(([, valor]) => JSON.parse(valor));
@@ -415,6 +419,9 @@ describe("ControlInactividadSesion", () => {
         await flushPromises();
 
         expect(cerrarExpiracionMock).toHaveBeenCalledTimes(2);
+        const clavesCierre = cerrarExpiracionMock.mock.calls.map(([, clave]) => clave);
+        expect(clavesCierre).toEqual([expect.any(String), expect.any(String)]);
+        expect(new Set(clavesCierre).size).toBe(2);
         const cierres = setItem.mock.calls.filter(
             ([clave]) => clave === "inventario-aps-inactividad-v1"
         );
@@ -577,7 +584,7 @@ describe("ControlInactividadSesion", () => {
             vi.advanceTimersByTime(5 * 60 * 1_000);
         });
         await flushPromises();
-        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad");
+        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad", expect.any(String));
     });
 
     it("no retrocede el reloj con igual actividad y un servidor anterior", async () => {
@@ -602,7 +609,7 @@ describe("ControlInactividadSesion", () => {
         });
         await flushPromises();
 
-        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad");
+        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad", expect.any(String));
     });
     it("usa el fallback storage para recibir renovaciones sin BroadcastChannel", async () => {
         vi.stubGlobal("BroadcastChannel", undefined);
@@ -696,7 +703,7 @@ describe("ControlInactividadSesion", () => {
             vi.advanceTimersByTime(5 * 60 * 1_000);
         });
         await flushPromises();
-        expect(cerrarExpiracionMock).toHaveBeenCalledWith("duracion_maxima");
+        expect(cerrarExpiracionMock).toHaveBeenCalledWith("duracion_maxima", expect.any(String));
     });
 
     it("expone un diálogo accesible y no ofrece una salida implícita por escape o backdrop", async () => {

@@ -29,6 +29,7 @@ interface SesionMock {
     expiraEn: Date;
     revocadaEn: Date | null;
     motivoRevocacion: "inactividad" | "duracion_maxima" | null;
+    claveCierre: string | null;
 }
 
 const AHORA = new Date("2026-12-16T12:00:00.000Z");
@@ -44,6 +45,7 @@ function crearSesionMock(overrides: Partial<SesionMock> = {}): SesionMock {
         expiraEn: new Date(AHORA.getTime() + 6 * 60 * 60_000),
         revocadaEn: null,
         motivoRevocacion: null,
+        claveCierre: null,
         ...overrides
     };
 }
@@ -96,7 +98,8 @@ describe("sesiones persistentes individuales", () => {
             ultimaActividad: sesion.ultimaActividad,
             expiraEn: sesion.expiraEn,
             revocadaEn: sesion.revocadaEn,
-            motivoRevocacion: sesion.motivoRevocacion
+            motivoRevocacion: sesion.motivoRevocacion,
+            claveCierre: sesion.claveCierre
         });
         expect(prisma.sesionUsuario.findUnique).toHaveBeenCalledWith({
             where: { id: SESION_ID },
@@ -106,7 +109,8 @@ describe("sesiones persistentes individuales", () => {
                 ultimaActividad: true,
                 expiraEn: true,
                 revocadaEn: true,
-                motivoRevocacion: true
+                motivoRevocacion: true,
+                claveCierre: true
             }
         });
     });
@@ -134,7 +138,7 @@ describe("sesiones persistentes individuales", () => {
                     }
                 ]
             },
-            data: { revocadaEn: AHORA, motivoRevocacion: "inactividad" }
+            data: { revocadaEn: AHORA, motivoRevocacion: "inactividad", claveCierre: null }
         });
 
         updateMany.mockResolvedValue({ count: 1 });
@@ -154,7 +158,31 @@ describe("sesiones persistentes individuales", () => {
         expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
             data: {
                 revocadaEn: AHORA,
-                motivoRevocacion: "inactividad"
+                motivoRevocacion: "inactividad",
+                claveCierre: null
+            }
+        }));
+    });
+
+    it("persiste la clave de propiedad junto con el motivo de expiración", async () => {
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        vi.mocked(prisma.sesionUsuario.updateMany).mockImplementation(updateMany);
+
+        await expect(
+            revocarSesionPersistenteSiExpirada(
+                SESION_ID,
+                USUARIO_ID,
+                AHORA,
+                "duracion_maxima",
+                "cierre-ganador"
+            )
+        ).resolves.toBe(true);
+
+        expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: {
+                revocadaEn: AHORA,
+                motivoRevocacion: "duracion_maxima",
+                claveCierre: "cierre-ganador"
             }
         }));
     });
@@ -348,7 +376,7 @@ describe("sesiones persistentes individuales", () => {
 
         expect(updateMany).toHaveBeenCalledWith({
             where: { id: SESION_ID, usuarioId: USUARIO_ID, revocadaEn: null },
-            data: { revocadaEn: expect.any(Date), motivoRevocacion: null }
+            data: { revocadaEn: expect.any(Date), motivoRevocacion: null, claveCierre: null }
         });
     });
 
@@ -360,7 +388,7 @@ describe("sesiones persistentes individuales", () => {
 
         expect(updateMany).toHaveBeenCalledWith({
             where: { id: SESION_ID, revocadaEn: null },
-            data: { revocadaEn: expect.any(Date), motivoRevocacion: null }
+            data: { revocadaEn: expect.any(Date), motivoRevocacion: null, claveCierre: null }
         });
     });
 
@@ -372,7 +400,7 @@ describe("sesiones persistentes individuales", () => {
 
         expect(updateMany).toHaveBeenCalledWith({
             where: { id: SESION_ID, usuarioId: "", revocadaEn: null },
-            data: { revocadaEn: expect.any(Date), motivoRevocacion: null }
+            data: { revocadaEn: expect.any(Date), motivoRevocacion: null, claveCierre: null }
         });
     });
 });

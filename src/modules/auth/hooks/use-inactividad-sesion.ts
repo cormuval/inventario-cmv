@@ -34,6 +34,15 @@ const INTERVALO_RENOVACION_MS = INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS * 1_000;
 const INTERVALO_RELOJ_MS = 1_000;
 const REINTENTO_CIERRE_MS = 1_000;
 const MAX_REINTENTOS_CIERRE = 3;
+
+function generarClaveCierre(): string {
+    if (typeof globalThis.crypto?.randomUUID === "function") {
+        return globalThis.crypto.randomUUID();
+    }
+
+    return `cierre-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+
 export interface EstadoInactividadCliente extends EstadoInactividad {
     renovando: boolean;
     cierreEnCurso: boolean;
@@ -113,6 +122,10 @@ export function useInactividadSesion(
     const cierreConfirmadoRef = useRef(false);
     const cierreDifundidoRef = useRef(false);
     const cierreDifusionSolicitadaRef = useRef(false);
+    const claveCierreRef = useRef<string | null>(null);
+    if (claveCierreRef.current === null) {
+        claveCierreRef.current = generarClaveCierre();
+    }
     const cierreReintentosRef = useRef(0);
     const cierreReintentoTimerRef = useRef<number | null>(null);
     const ejecutarCierreExpiracionRef = useRef<
@@ -185,7 +198,7 @@ export function useInactividadSesion(
             setCierreEnCurso(true);
             setCierreError(false);
 
-            void cerrarSesionPorExpiracion(motivo)
+            void cerrarSesionPorExpiracion(motivo, claveCierreRef.current ?? undefined)
                 .then((resultado) => {
                     if (resultado?.estado === "activa") {
                         const estadoFresco = aplicarEstado(resultado.estadoActividad);

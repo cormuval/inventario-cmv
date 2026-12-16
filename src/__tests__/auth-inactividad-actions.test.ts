@@ -49,7 +49,8 @@ describe("acciones de inactividad de sesión", () => {
             usuarioId: "usuario-1",
             ultimaActividad: ULTIMA_ACTIVIDAD,
             expiraEn: EXPIRACION_ABSOLUTA,
-            revocadaEn: null
+            revocadaEn: null,
+            claveCierre: null
         });
         revokeExpiredMock.mockResolvedValue(true);
         signOutMock.mockResolvedValue(undefined);
@@ -110,7 +111,8 @@ describe("acciones de inactividad de sesión", () => {
             usuarioId: "usuario-1",
             ultimaActividad: ULTIMA_ACTIVIDAD,
             expiraEn: new Date("2026-12-16T12:04:59.000Z"),
-            revocadaEn: null
+            revocadaEn: null,
+            claveCierre: null
         });
 
         await expect(cerrarSesionPorExpiracion("inactividad")).resolves.toEqual({
@@ -138,7 +140,8 @@ describe("acciones de inactividad de sesión", () => {
             ultimaActividad: ULTIMA_ACTIVIDAD,
             expiraEn: EXPIRACION_ABSOLUTA,
             revocadaEn: null,
-            motivoRevocacion: null
+            motivoRevocacion: null,
+            claveCierre: null
         });
         revokeExpiredMock.mockResolvedValueOnce(true);
 
@@ -164,7 +167,8 @@ describe("acciones de inactividad de sesión", () => {
             ultimaActividad: ULTIMA_ACTIVIDAD,
             expiraEn: EXPIRACION_ABSOLUTA,
             revocadaEn: new Date("2026-12-16T12:06:00.000Z"),
-            motivoRevocacion: "duracion_maxima"
+            motivoRevocacion: "duracion_maxima",
+            claveCierre: null
         });
 
         await expect(cerrarSesionPorExpiracion("inactividad")).resolves.toEqual({
@@ -175,6 +179,71 @@ describe("acciones de inactividad de sesión", () => {
         expect(signOutMock).toHaveBeenCalledWith({ redirect: false });
     });
 
+    it("recupera la propiedad en un retry cuando la primera respuesta se pierde después de revocar", async () => {
+        readSessionMock
+            .mockResolvedValueOnce({
+                id: "sesion-1",
+                usuarioId: "usuario-1",
+                ultimaActividad: ULTIMA_ACTIVIDAD,
+                expiraEn: new Date("2026-12-16T12:04:59.000Z"),
+                revocadaEn: null,
+                motivoRevocacion: null,
+                claveCierre: null
+            })
+            .mockResolvedValueOnce({
+                id: "sesion-1",
+                usuarioId: "usuario-1",
+                ultimaActividad: ULTIMA_ACTIVIDAD,
+                expiraEn: new Date("2026-12-16T12:04:59.000Z"),
+                revocadaEn: new Date("2026-12-16T12:05:00.000Z"),
+                motivoRevocacion: "duracion_maxima",
+                claveCierre: "cierre-ganador"
+            });
+        revokeExpiredMock.mockResolvedValueOnce(true);
+        signOutMock
+            .mockRejectedValueOnce(new Error("respuesta perdida"))
+            .mockResolvedValueOnce(undefined);
+
+        await expect(
+            cerrarSesionPorExpiracion("inactividad", "cierre-ganador")
+        ).rejects.toThrow("respuesta perdida");
+        expect(revokeExpiredMock).toHaveBeenCalledWith(
+            "sesion-1",
+            "usuario-1",
+            expect.any(Date),
+            "duracion_maxima",
+            "cierre-ganador"
+        );
+
+        await expect(
+            cerrarSesionPorExpiracion("inactividad", "cierre-ganador")
+        ).resolves.toEqual({
+            estado: "cerrada",
+            motivo: "duracion_maxima",
+            revocacion: "propia"
+        });
+    });
+
+    it("clasifica como previa una expiración ganada por otra clave", async () => {
+        readSessionMock.mockResolvedValueOnce({
+            id: "sesion-1",
+            usuarioId: "usuario-1",
+            ultimaActividad: ULTIMA_ACTIVIDAD,
+            expiraEn: EXPIRACION_ABSOLUTA,
+            revocadaEn: new Date("2026-12-16T12:06:00.000Z"),
+            motivoRevocacion: "duracion_maxima",
+            claveCierre: "otra-pestaña"
+        });
+
+        await expect(
+            cerrarSesionPorExpiracion("inactividad", "cierre-distinto")
+        ).resolves.toEqual({
+            estado: "cerrada",
+            motivo: "duracion_maxima",
+            revocacion: "previa"
+        });
+    });
+
     it("mantiene una revocación manual como sesión inválida sin motivo de expiración", async () => {
         readSessionMock.mockResolvedValueOnce({
             id: "sesion-1",
@@ -182,7 +251,8 @@ describe("acciones de inactividad de sesión", () => {
             ultimaActividad: ULTIMA_ACTIVIDAD,
             expiraEn: EXPIRACION_ABSOLUTA,
             revocadaEn: new Date("2026-12-16T12:06:00.000Z"),
-            motivoRevocacion: null
+            motivoRevocacion: null,
+            claveCierre: null
         });
 
         await expect(cerrarSesionPorExpiracion("inactividad")).resolves.toEqual({
@@ -197,7 +267,8 @@ describe("acciones de inactividad de sesión", () => {
             usuarioId: "usuario-1",
             ultimaActividad: new Date("2026-12-16T11:34:59.000Z"),
             expiraEn: EXPIRACION_ABSOLUTA,
-            revocadaEn: null
+            revocadaEn: null,
+            claveCierre: null
         });
 
         await expect(cerrarSesionPorExpiracion("duracion_maxima")).resolves.toEqual({
@@ -217,7 +288,8 @@ describe("acciones de inactividad de sesión", () => {
             usuarioId: "usuario-1",
             ultimaActividad: new Date("2026-12-16T11:34:59.000Z"),
             expiraEn: EXPIRACION_ABSOLUTA,
-            revocadaEn: null
+            revocadaEn: null,
+            claveCierre: null
         });
         const orden: string[] = [];
         revokeExpiredMock.mockImplementation(async () => {
@@ -257,7 +329,8 @@ describe("acciones de inactividad de sesión", () => {
             usuarioId: "usuario-1",
             ultimaActividad: ULTIMA_ACTIVIDAD,
             expiraEn: new Date("2026-12-16T12:04:59.000Z"),
-            revocadaEn: null
+            revocadaEn: null,
+            claveCierre: null
         });
 
         await cerrarSesionPorExpiracion("duracion_maxima");
