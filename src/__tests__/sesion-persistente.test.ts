@@ -1,0 +1,254 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { DURACION_SESION_SEGUNDOS, INACTIVIDAD_SESION_SEGUNDOS, INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS } from "@/config/auth";
+import { prisma } from "@/shared/lib/prisma";
+import {
+    crearSesionPersistente,
+    revocarSesionPersistente,
+    validarYRenovarSesion
+} from "@/modules/auth/lib/sesion-persistente";
+
+vi.mock("@/shared/lib/prisma", () => ({
+    prisma: {
+        $transaction: vi.fn(),
+        sesionUsuario: {
+            create: vi.fn(),
+            findUnique: vi.fn(),
+            updateMany: vi.fn()
+        }
+    }
+}));
+
+interface SesionMock {
+    id: string;
+    usuarioId: string;
+    creadaEn: Date;
+    ultimaActividad: Date;
+    expiraEn: Date;
+    revocadaEn: Date | null;
+}
+
+const AHORA = new Date("2026-12-16T12:00:00.000Z");
+const USUARIO_ID = "usuario-1";
+const SESION_ID = "sesion-1";
+
+function crearSesionMock(overrides: Partial<SesionMock> = {}): SesionMock {
+    return {
+        id: SESION_ID,
+        usuarioId: USUARIO_ID,
+        creadaEn: new Date(AHORA.getTime() - 60_000),
+        ultimaActividad: new Date(AHORA.getTime() - 2 * 60_000),
+        expiraEn: new Date(AHORA.getTime() + 6 * 60 * 60_000),
+        revocadaEn: null,
+        ...overrides
+    };
+}
+
+function simularTransaccion(tx: Record<string, unknown>): void {
+    vi.mocked(prisma.$transaction).mockImplementation(
+        (async (callback: (cliente: unknown) => Promise<unknown>) => callback(tx)) as never
+    );
+}
+
+describe("sesiones persistentes individuales", () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it("crea una sesión con expiración absoluta a ocho horas", async () => {
+        const creada = crearSesionMock({
+            creadaEn: AHORA,
+            ultimaActividad: AHORA,
+            expiraEn: new Date(AHORA.getTime() + DURACION_SESION_SEGUNDOS * 1_000)
+        });
+        const create = vi.fn().mockResolvedValue(creada);
+        simularTransaccion({ sesionUsuario: { create } });
+
+        const resultado = await crearSesionPersistente(USUARIO_ID, AHORA);
+
+        expect(create).toHaveBeenCalledWith({
+            data: {
+                usuarioId: USUARIO_ID,
+                creadaEn: AHORA,
+                ultimaActividad: AHORA,
+                expiraEn: creada.expiraEn
+            }
+        });
+        expect(resultado).toEqual({
+            id: SESION_ID,
+            usuarioId: USUARIO_ID,
+            ultimaActividad: AHORA,
+            expiraEn: creada.expiraEn
+        });
+    });
+
+    it("renueva una sesión válida cuando han pasado al menos sesenta segundos", async () => {
+        const inicial = crearSesionMock();
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        simularTransaccion({
+            sesionUsuario: {
+                findUnique: vi.fn().mockResolvedValue(inicial),
+                updateMany
+            }
+        });
+
+        const resultado = await validarYRenovarSesion(SESION_ID, USUARIO_ID, { ahora: AHORA });
+
+        expect(updateMany).toHaveBeenCalledWith({
+            where: expect.objectContaining({
+                id: SESION_ID,
+                usuarioId: USUARIO_ID,
+                revocadaEn: null,
+                expiraEn: { gt: AHORA },
+                ultimaActividad: { gt: new Date(AHORA.getTime() - INACTIVIDAD_SESION_SEGUNDOS * 1_000) }
+            }),
+            data: { ultimaActividad: AHORA }
+        });
+        expect(resultado).toEqual({
+            id: SESION_ID,
+            usuarioId: USUARIO_ID,
+            ultimaActividad: AHORA,
+            expiraEn: inicial.expiraEn
+        });
+    });
+
+    it("no escribe antes del intervalo mínimo de actividad", async () => {
+        const inicial = crearSesionMock({
+            ultimaActividad: new Date(AHORA.getTime() - (INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS * 1_000 - 1))
+        });
+        const updateMany = vi.fn();
+        simularTransaccion({
+            sesionUsuario: {
+                findUnique: vi.fn().mockResolvedValue(inicial),
+                updateMany
+            }
+        });
+
+        const resultado = await validarYRenovarSesion(SESION_ID, USUARIO_ID, { ahora: AHORA });
+
+        expect(updateMany).not.toHaveBeenCalled();
+        expect(resultado).toEqual({
+            id: inicial.id,
+            usuarioId: inicial.usuarioId,
+            ultimaActividad: inicial.ultimaActividad,
+            expiraEn: inicial.expiraEn
+        });
+    });
+
+    it("renueva exactamente al alcanzar los sesenta segundos", async () => {
+        const inicial = crearSesionMock({
+            ultimaActividad: new Date(AHORA.getTime() - INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS * 1_000)
+        });
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        simularTransaccion({
+            sesionUsuario: {
+                findUnique: vi.fn().mockResolvedValue(inicial),
+                updateMany
+            }
+        });
+
+        await validarYRenovarSesion(SESION_ID, USUARIO_ID, { ahora: AHORA });
+
+        expect(updateMany).toHaveBeenCalledTimes(1);
+    });
+
+    it("permite validar sin renovar cuando renovar es false", async () => {
+        const inicial = crearSesionMock({
+            ultimaActividad: new Date(AHORA.getTime() - 2 * 60_000)
+        });
+        const updateMany = vi.fn();
+        simularTransaccion({
+            sesionUsuario: {
+                findUnique: vi.fn().mockResolvedValue(inicial),
+                updateMany
+            }
+        });
+
+        const resultado = await validarYRenovarSesion(SESION_ID, USUARIO_ID, {
+            renovar: false,
+            ahora: AHORA
+        });
+
+        expect(updateMany).not.toHaveBeenCalled();
+        expect(resultado?.ultimaActividad).toEqual(inicial.ultimaActividad);
+    });
+
+    it.each([
+        ["revocada", { revocadaEn: new Date(AHORA.getTime() - 1_000) }],
+        ["expirada absolutamente", { expiraEn: AHORA }],
+        ["inactiva durante treinta minutos", {
+            ultimaActividad: new Date(AHORA.getTime() - INACTIVIDAD_SESION_SEGUNDOS * 1_000)
+        }]
+    ])("rechaza una sesión %s", async (_caso, overrides) => {
+        const findUnique = vi.fn().mockResolvedValue(crearSesionMock(overrides));
+        const updateMany = vi.fn();
+        simularTransaccion({ sesionUsuario: { findUnique, updateMany } });
+
+        await expect(
+            validarYRenovarSesion(SESION_ID, USUARIO_ID, { ahora: AHORA })
+        ).resolves.toBeNull();
+        expect(updateMany).not.toHaveBeenCalled();
+    });
+
+    it("rechaza una sesión inexistente y una sesión de otro usuario", async () => {
+        const findUnique = vi.fn()
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(crearSesionMock({ usuarioId: "otro-usuario" }));
+        simularTransaccion({ sesionUsuario: { findUnique, updateMany: vi.fn() } });
+
+        await expect(validarYRenovarSesion(SESION_ID, USUARIO_ID, { ahora: AHORA })).resolves.toBeNull();
+        await expect(validarYRenovarSesion(SESION_ID, USUARIO_ID, { ahora: AHORA })).resolves.toBeNull();
+    });
+
+    it("vuelve a leer después de perder la carrera y no revive una sesión vencida en el corte", async () => {
+        const inicial = crearSesionMock({
+            ultimaActividad: new Date(AHORA.getTime() - (INACTIVIDAD_SESION_SEGUNDOS * 1_000 - 1_000))
+        });
+        const findUnique = vi.fn()
+            .mockResolvedValueOnce(inicial)
+            .mockResolvedValueOnce(crearSesionMock({
+                ultimaActividad: new Date(AHORA.getTime() - INACTIVIDAD_SESION_SEGUNDOS * 1_000)
+            }));
+        const updateMany = vi.fn().mockResolvedValue({ count: 0 });
+        simularTransaccion({ sesionUsuario: { findUnique, updateMany } });
+
+        await expect(validarYRenovarSesion(SESION_ID, USUARIO_ID, { ahora: AHORA })).resolves.toBeNull();
+        expect(findUnique).toHaveBeenCalledTimes(2);
+    });
+
+    it("revoca una sesión y limita la operación al usuario cuando se proporciona", async () => {
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        simularTransaccion({ sesionUsuario: { updateMany } });
+
+        await revocarSesionPersistente(SESION_ID, USUARIO_ID);
+
+        expect(updateMany).toHaveBeenCalledWith({
+            where: { id: SESION_ID, usuarioId: USUARIO_ID, revocadaEn: null },
+            data: { revocadaEn: expect.any(Date) }
+        });
+    });
+
+    it("puede revocar sin filtro de usuario cuando no se proporciona", async () => {
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        simularTransaccion({ sesionUsuario: { updateMany } });
+
+        await revocarSesionPersistente(SESION_ID);
+
+        expect(updateMany).toHaveBeenCalledWith({
+            where: { id: SESION_ID, revocadaEn: null },
+            data: { revocadaEn: expect.any(Date) }
+        });
+    });
+
+    it("mantiene el filtro de usuario cuando se proporciona una cadena vacía", async () => {
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        simularTransaccion({ sesionUsuario: { updateMany } });
+
+        await revocarSesionPersistente(SESION_ID, "");
+
+        expect(updateMany).toHaveBeenCalledWith({
+            where: { id: SESION_ID, usuarioId: "", revocadaEn: null },
+            data: { revocadaEn: expect.any(Date) }
+        });
+    });
+});
