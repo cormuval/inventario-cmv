@@ -297,7 +297,8 @@ describe("integración de inactividad con Auth.js", () => {
                 email: usuarioActivo.email,
                 rol: usuarioActivo.rolId,
                 centroId: usuarioActivo.centroId,
-                bodegaId: usuarioActivo.bodegaId
+                bodegaId: usuarioActivo.bodegaId,
+                imagen: null
             },
             session: sesionPersistente
         });

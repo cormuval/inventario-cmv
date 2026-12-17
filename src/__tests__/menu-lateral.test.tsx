@@ -1,9 +1,11 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 // components
 import { AppSidebarShell } from "@/shared/components/layout/app-sidebar-shell";
 import { aplanarMenu, construirMenu, esRutaActiva } from "@/shared/components/layout/menu";
+import { solicitarCierreSesionManual } from "@/modules/auth/utils/sincronizacion";
 
 vi.mock("next/navigation", () => ({
     usePathname: () => "/salidas/registros"
@@ -14,6 +16,12 @@ vi.mock("@/modules/auth/actions/auth.action", () => ({
 }));
 vi.mock("@/modules/auth/components/control-inactividad-sesion", () => ({
     ControlInactividadSesion: () => null
+}));
+vi.mock("@/modules/auth/utils/sincronizacion", () => ({
+    solicitarCierreSesionManual: vi.fn().mockResolvedValue(undefined)
+}));
+vi.mock("next-themes", () => ({
+    useTheme: () => ({ theme: "dark", setTheme: vi.fn() })
 }));
 
 function hrefs(rolId: string): string[] {
@@ -75,6 +83,7 @@ describe("esRutaActiva", () => {
 
 describe("AppSidebarShell", () => {
     beforeEach(() => {
+        vi.clearAllMocks();
         vi.stubGlobal("BroadcastChannel", undefined);
         vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => undefined);
     });
@@ -108,7 +117,8 @@ describe("AppSidebarShell", () => {
         expect(screen.getAllByRole("link", { name: "Registros de salida" })[0]).toHaveClass("bg-teal-600");
     });
 
-    it("publica el cierre manual del sidebar sin un motivo de expiración", () => {
+    it("conserva el perfil y el tema, y coordina el cierre manual desde el menú vigente", async () => {
+        const user = userEvent.setup();
         render(
             <AppSidebarShell
                 profile={{
@@ -117,7 +127,8 @@ describe("AppSidebarShell", () => {
                     rol: "Encargado Centro",
                     rolId: "R02",
                     centro: "CESFAM Barón",
-                    bodegas: []
+                    bodegas: [],
+                    imagen: null
                 }}
                 estadoActividad={estadoActividad}
             >
@@ -125,12 +136,14 @@ describe("AppSidebarShell", () => {
             </AppSidebarShell>
         );
 
-        fireEvent.click(screen.getByRole("button", { name: "Cerrar sesion" }));
+        expect(screen.getByRole("button", { name: "Abrir perfil de Encargado Centro" })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Cerrar sesion" })).not.toBeInTheDocument();
 
-        const mensajes = vi.mocked(Storage.prototype.setItem).mock.calls
-            .filter(([clave]) => clave === "inventario-aps-inactividad-v1")
-            .map(([, valor]) => JSON.parse(valor));
-        expect(mensajes).toContainEqual({ version: 1, tipo: "cierre_manual" });
-        expect(JSON.stringify(mensajes)).not.toContain("motivo");
+        await user.click(screen.getByRole("button", { name: "Abrir perfil de Encargado Centro" }));
+        expect(screen.getByText("encargado@cmvalparaiso.cl")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Oscuro" })).toHaveAttribute("aria-pressed", "true");
+        await user.click(screen.getByRole("button", { name: "Cerrar sesión" }));
+
+        expect(solicitarCierreSesionManual).toHaveBeenCalledOnce();
     });
 });

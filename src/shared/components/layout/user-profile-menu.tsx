@@ -4,9 +4,6 @@ import { Building2, ChevronDown, LogOut, ShieldCheck, Warehouse } from "lucide-r
 import type * as React from "react";
 import { useTransition } from "react";
 
-// actions
-import { cerrarSesion } from "@/modules/auth/actions/auth.action";
-
 // components
 import type { LayoutUserProfile } from "@/shared/components/layout/app-sidebar-shell";
 import { ThemeSelector } from "@/shared/components/theme/theme-selector";
@@ -15,6 +12,7 @@ import { Button } from "@/shared/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/shared/components/ui/popover";
 
 // utils
+import { solicitarCierreSesionManual } from "@/modules/auth/utils/sincronizacion";
 import { obtenerIniciales } from "@/shared/utils/iniciales";
 
 export function UserProfileMenu({ profile }: { profile: LayoutUserProfile }): React.ReactElement {
@@ -100,7 +98,7 @@ export function UserProfileMenu({ profile }: { profile: LayoutUserProfile }): Re
                     className="w-full justify-start gap-2 text-destructive hover:bg-destructive/10 hover:text-red-800 focus-visible:ring-2 focus-visible:ring-ring dark:text-red-300 dark:hover:text-red-300"
                     onClick={() => {
                         iniciarCierreSesion(async () => {
-                            await cerrarSesion();
+                            await solicitarCierreSesionManual();
                         });
                     }}
                 >

@@ -20,6 +20,9 @@ vi.mock("@/modules/auth/actions/auth.action", () => ({
 vi.mock("next/navigation", () => ({
     usePathname: () => "/"
 }));
+vi.mock("next-themes", () => ({
+    useTheme: () => ({ theme: "system", setTheme: vi.fn() })
+}));
 
 interface MensajeCanal {
     version: 1;
@@ -106,7 +109,7 @@ describe("logout manual coordinado", () => {
         vi.useRealTimers();
     });
 
-    it("el clic del sidebar no duplica el cierre local", async () => {
+    it("el cierre desde el menú de perfil no duplica el cierre local", async () => {
         render(
             <AppSidebarShell
                 profile={{
@@ -115,7 +118,8 @@ describe("logout manual coordinado", () => {
                     rol: "Encargado Centro",
                     rolId: "R02",
                     centro: "CESFAM Barón",
-                    bodegas: []
+                    bodegas: [],
+                    imagen: null
                 }}
                 estadoActividad={estadoActividad()}
             >
@@ -123,7 +127,8 @@ describe("logout manual coordinado", () => {
             </AppSidebarShell>
         );
 
-        fireEvent.click(screen.getByRole("button", { name: "Cerrar sesion" }));
+        fireEvent.click(screen.getByRole("button", { name: "Abrir perfil de Encargado Centro" }));
+        fireEvent.click(screen.getByRole("button", { name: "Cerrar sesión" }));
         await flushPromises();
 
         expect(cerrarSesionMock).toHaveBeenCalledTimes(1);

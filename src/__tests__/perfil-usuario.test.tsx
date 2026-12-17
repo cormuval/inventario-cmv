@@ -2,11 +2,11 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// actions
-import { cerrarSesion } from "@/modules/auth/actions/auth.action";
-
 // components
 import { UserProfileMenu } from "@/shared/components/layout/user-profile-menu";
+
+// utils
+import { solicitarCierreSesionManual } from "@/modules/auth/utils/sincronizacion";
 
 // utils
 import { obtenerIniciales } from "@/shared/utils/iniciales";
@@ -18,8 +18,8 @@ vi.mock("next-themes", () => ({
     useTheme: () => ({ theme, setTheme })
 }));
 
-vi.mock("@/modules/auth/actions/auth.action", () => ({
-    cerrarSesion: vi.fn()
+vi.mock("@/modules/auth/utils/sincronizacion", () => ({
+    solicitarCierreSesionManual: vi.fn()
 }));
 
 const profile = {
@@ -63,6 +63,7 @@ describe("UserProfileMenu", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         theme = "system";
+        vi.mocked(solicitarCierreSesionManual).mockResolvedValue(undefined);
     });
 
     afterEach(() => {
@@ -201,6 +202,6 @@ describe("UserProfileMenu", () => {
         expect(opcionCerrarSesion.closest("form")).toBeNull();
         await user.click(opcionCerrarSesion);
 
-        expect(cerrarSesion).toHaveBeenCalledOnce();
+        expect(solicitarCierreSesionManual).toHaveBeenCalledOnce();
     });
 });
