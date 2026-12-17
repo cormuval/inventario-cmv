@@ -36,7 +36,9 @@ vi.mock("@/shared/lib/auth", async (importOriginal) => {
     };
 });
 
-vi.mock("@/shared/lib/logger", () => ({ AuditLogger: { log: vi.fn() } }));
+vi.mock("@/shared/lib/logger", () => ({
+    AuditLogger: { log: vi.fn(), logWithClient: vi.fn() }
+}));
 vi.mock("@/shared/lib/compatibilidad-stock-transaccional", () => ({
     bloquearBodegasPorId: vi.fn(),
     bloquearCentroPorId: vi.fn()
@@ -1128,9 +1130,13 @@ describe("Mantenedores CRUD - Server Actions", () => {
                     createMany: vi.fn()
                 },
                 sesionUsuario: {
-                    updateMany: vi.fn(async () => {
-                        operaciones.push("revocar sesiones");
-                        return { count: 2 };
+                    findMany: vi.fn(async () => {
+                        operaciones.push("leer sesiones");
+                        return [{ id: "sesion-a" }, { id: "sesion-b" }];
+                    }),
+                    updateMany: vi.fn(async ({ where }: { where: { id: string } }) => {
+                        operaciones.push(`revocar ${where.id}`);
+                        return { count: 1 };
                     })
                 }
             };
@@ -1162,24 +1168,41 @@ describe("Mantenedores CRUD - Server Actions", () => {
                 "iniciar transacción",
                 "actualizar usuario",
                 "eliminar encargos",
-                "revocar sesiones",
+                "leer sesiones",
+                "revocar sesion-a",
+                "revocar sesion-b",
                 "confirmar transacción"
             ]);
-            expect(clienteTransaccional.sesionUsuario.updateMany).toHaveBeenCalledWith({
+            expect(clienteTransaccional.sesionUsuario.findMany).toHaveBeenCalledWith({
                 where: { usuarioId: "usuario-2", revocadaEn: null },
+                select: { id: true }
+            });
+            expect(clienteTransaccional.sesionUsuario.updateMany).toHaveBeenNthCalledWith(1, {
+                where: { id: "sesion-a", usuarioId: "usuario-2", revocadaEn: null },
                 data: {
                     revocadaEn: expect.any(Date),
                     motivoRevocacion: "cambio_correo",
                     claveCierre: null
                 }
             });
+            expect(clienteTransaccional.sesionUsuario.updateMany).toHaveBeenNthCalledWith(2, {
+                where: { id: "sesion-b", usuarioId: "usuario-2", revocadaEn: null },
+                data: expect.objectContaining({ motivoRevocacion: "cambio_correo" })
+            });
             expect(prisma.usuario.update).not.toHaveBeenCalled();
             expect(prisma.sesionUsuario.updateMany).not.toHaveBeenCalled();
-            expect(AuditLogger.log).toHaveBeenCalledWith({
+            expect(AuditLogger.logWithClient).toHaveBeenNthCalledWith(1, clienteTransaccional, {
                 usuarioId: "admin-1",
                 accion: "revocar",
                 entidad: "SesionUsuario",
-                entidadId: "usuario-2",
+                entidadId: "sesion-a",
+                detalle: { motivo: "cambio_correo" }
+            });
+            expect(AuditLogger.logWithClient).toHaveBeenNthCalledWith(2, clienteTransaccional, {
+                usuarioId: "admin-1",
+                accion: "revocar",
+                entidad: "SesionUsuario",
+                entidadId: "sesion-b",
                 detalle: { motivo: "cambio_correo" }
             });
         });
@@ -1235,6 +1258,7 @@ describe("Mantenedores CRUD - Server Actions", () => {
                     createMany: vi.fn()
                 },
                 sesionUsuario: {
+                    findMany: vi.fn(async () => [{ id: "sesion-a" }]),
                     updateMany: vi.fn(async () => {
                         estado.sesionesRevocadas = 2;
                         throw new Error("falló la revocación");

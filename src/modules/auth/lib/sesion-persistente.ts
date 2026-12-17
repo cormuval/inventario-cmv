@@ -114,7 +114,7 @@ export async function crearSesionPersistente(
 ): Promise<EstadoSesionPersistente> {
     const expiraEn = new Date(ahora.getTime() + DURACION_SESION_SEGUNDOS * 1_000);
 
-    const estado = await prisma.$transaction(async (tx) => {
+    return prisma.$transaction(async (tx) => {
         const sesion = await tx.sesionUsuario.create({
             data: {
                 usuarioId,
@@ -124,17 +124,16 @@ export async function crearSesionPersistente(
             }
         });
 
-        return aEstadoSesion(sesion);
-    });
+        const estado = aEstadoSesion(sesion);
+        await AuditLogger.logWithClient(tx, {
+            usuarioId,
+            accion: "iniciar",
+            entidad: "SesionUsuario",
+            entidadId: estado.id
+        });
 
-    await AuditLogger.log({
-        usuarioId,
-        accion: "iniciar",
-        entidad: "SesionUsuario",
-        entidadId: estado.id
+        return estado;
     });
-
-    return estado;
 }
 
 export async function validarYRenovarSesion(
@@ -209,8 +208,8 @@ export async function revocarSesionPersistente(
     motivo: MotivoRevocacionSesion = "manual",
     ahora: Date = new Date()
 ): Promise<boolean> {
-    const resultado = await prisma.$transaction(async (tx) => {
-        return tx.sesionUsuario.updateMany({
+    return prisma.$transaction(async (tx) => {
+        const resultado = await tx.sesionUsuario.updateMany({
             where: {
                 id: sesionId,
                 ...(usuarioId !== undefined ? { usuarioId } : {}),
@@ -218,21 +217,21 @@ export async function revocarSesionPersistente(
             },
             data: { revocadaEn: ahora, motivoRevocacion: motivo, claveCierre: null }
         });
+
+        if (resultado.count === 0) {
+            return false;
+        }
+
+        await AuditLogger.logWithClient(tx, {
+            usuarioId,
+            accion: "revocar",
+            entidad: "SesionUsuario",
+            entidadId: sesionId,
+            detalle: { motivo }
+        });
+
+        return true;
     });
-
-    if (resultado.count === 0) {
-        return false;
-    }
-
-    await AuditLogger.log({
-        usuarioId,
-        accion: "revocar",
-        entidad: "SesionUsuario",
-        entidadId: sesionId,
-        detalle: { motivo }
-    });
-
-    return true;
 }
 
 /** Revoca únicamente si el vencimiento ya quedó confirmado en una guarda atómica. */
@@ -246,30 +245,32 @@ export async function revocarSesionPersistenteSiExpirada(
     const corteInactividad = new Date(
         ahora.getTime() - INACTIVIDAD_SESION_SEGUNDOS * 1_000
     );
-    const resultado = await prisma.sesionUsuario.updateMany({
-        where: {
-            id: sesionId,
+    return prisma.$transaction(async (tx) => {
+        const resultado = await tx.sesionUsuario.updateMany({
+            where: {
+                id: sesionId,
+                usuarioId,
+                revocadaEn: null,
+                OR: [
+                    { expiraEn: { lte: ahora } },
+                    { ultimaActividad: { lte: corteInactividad } }
+                ]
+            },
+            data: { revocadaEn: ahora, motivoRevocacion: motivo, claveCierre }
+        });
+
+        if (resultado.count === 0) {
+            return false;
+        }
+
+        await AuditLogger.logWithClient(tx, {
             usuarioId,
-            revocadaEn: null,
-            OR: [
-                { expiraEn: { lte: ahora } },
-                { ultimaActividad: { lte: corteInactividad } }
-            ]
-        },
-        data: { revocadaEn: ahora, motivoRevocacion: motivo, claveCierre }
+            accion: "revocar",
+            entidad: "SesionUsuario",
+            entidadId: sesionId,
+            detalle: { motivo }
+        });
+
+        return true;
     });
-
-    if (resultado.count === 0) {
-        return false;
-    }
-
-    await AuditLogger.log({
-        usuarioId,
-        accion: "revocar",
-        entidad: "SesionUsuario",
-        entidadId: sesionId,
-        detalle: { motivo }
-    });
-
-    return true;
 }

@@ -175,12 +175,15 @@ estado mínimo para reintentar el cierre y lo completa al recibir `online`; mien
 se muestran ni se habilitan operaciones de negocio.
 
 Cambiar administrativamente el correo de un funcionario revoca, dentro de la misma
-transacción, todas sus sesiones activas con motivo `cambio_correo`. Un JWT que conserve el
+transacción, todas sus sesiones activas con motivo `cambio_correo`. Cada sesión se actualiza
+por su propio `sesionId` y produce su propio evento de auditoría; si una auditoría falla, la
+transacción completa (incluido el cambio de correo) se revierte. Un JWT que conserve el
 correo anterior no obtiene contexto aunque el funcionario siga activo hasta que vuelva a
 autenticarse con el correo vigente.
 
-Cada fila `SesionUsuario` produce un único evento de auditoría `iniciar` al crearse. La
-primera transición efectiva de activa a revocada produce un único evento `revocar`; la
+Cada fila `SesionUsuario` produce un único evento de auditoría `iniciar` al crearse, dentro
+de la misma transacción que la creación. La primera transición efectiva de activa a revocada
+produce un único evento `revocar` dentro de la misma transacción; la
 guarda atómica `revocadaEn = null` hace que reintentos, carreras y cierres obsoletos no
 dupliquen el evento. El evento identifica solo `SesionUsuario` y su ID, el usuario y, para
 el cierre, el motivo (`manual`, `inactividad`, `duracion_maxima` o `cambio_correo`). No se

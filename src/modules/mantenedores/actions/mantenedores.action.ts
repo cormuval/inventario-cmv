@@ -636,7 +636,6 @@ export async function editarUsuario(prevState: ActionState, formData: FormData):
             cambios.bodegaIds = { antes: bodegasPrevias, despues: bodegasNuevas };
         }
 
-        let sesionesRevocadasPorCorreo = 0;
         await prisma.$transaction(async (tx) => {
             await tx.usuario.update({
                 where: { id: parsed.id },
@@ -670,30 +669,40 @@ export async function editarUsuario(prevState: ActionState, formData: FormData):
             }
 
             if (cambioCorreo) {
-                const revocacion = await tx.sesionUsuario.updateMany({
+                const sesionesActivas = await tx.sesionUsuario.findMany({
                     where: {
                         usuarioId: parsed.id,
                         revocadaEn: null
                     },
-                    data: {
-                        revocadaEn: new Date(),
-                        motivoRevocacion: "cambio_correo",
-                        claveCierre: null
-                    }
+                    select: { id: true }
                 });
-                sesionesRevocadasPorCorreo = revocacion.count;
+
+                for (const sesion of sesionesActivas) {
+                    const revocacion = await tx.sesionUsuario.updateMany({
+                        where: {
+                            id: sesion.id,
+                            usuarioId: parsed.id,
+                            revocadaEn: null
+                        },
+                        data: {
+                            revocadaEn: new Date(),
+                            motivoRevocacion: "cambio_correo",
+                            claveCierre: null
+                        }
+                    });
+
+                    if (revocacion.count > 0) {
+                        await AuditLogger.logWithClient(tx, {
+                            usuarioId: user.id,
+                            accion: "revocar",
+                            entidad: "SesionUsuario",
+                            entidadId: sesion.id,
+                            detalle: { motivo: "cambio_correo" }
+                        });
+                    }
+                }
             }
         });
-
-        if (sesionesRevocadasPorCorreo > 0) {
-            await AuditLogger.log({
-                usuarioId: user.id,
-                accion: "revocar",
-                entidad: "SesionUsuario",
-                entidadId: parsed.id,
-                detalle: { motivo: "cambio_correo" }
-            });
-        }
 
         await AuditLogger.log({
             usuarioId: user.id,

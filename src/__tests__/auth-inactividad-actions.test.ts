@@ -134,6 +134,21 @@ describe("acciones de inactividad de sesión", () => {
         });
     });
 
+    it("limpia la cookie aunque falle la auditoría de la revocación automática", async () => {
+        readSessionMock.mockResolvedValueOnce({
+            id: "sesion-1",
+            usuarioId: "usuario-1",
+            ultimaActividad: ULTIMA_ACTIVIDAD,
+            expiraEn: new Date("2026-12-16T12:04:59.000Z"),
+            revocadaEn: null,
+            claveCierre: null
+        });
+        revokeExpiredMock.mockRejectedValueOnce(new Error("falló auditoría"));
+
+        await expect(cerrarSesionPorExpiracion("inactividad")).rejects.toThrow("falló auditoría");
+        expect(signOutMock).toHaveBeenCalledWith({ redirect: false });
+    });
+
     it("confirma y revoca exactamente al máximo absoluto sin navegar desde la acción", async () => {
         vi.spyOn(Date, "now").mockReturnValue(EXPIRACION_ABSOLUTA.getTime());
         readSessionMock.mockResolvedValueOnce({

@@ -23,7 +23,7 @@ vi.mock("@/shared/lib/prisma", () => ({
 }));
 
 vi.mock("@/shared/lib/logger", () => ({
-    AuditLogger: { log: vi.fn() }
+    AuditLogger: { log: vi.fn(), logWithClient: vi.fn() }
 }));
 
 interface SesionMock {
@@ -91,7 +91,7 @@ describe("sesiones persistentes individuales", () => {
             ultimaActividad: AHORA,
             expiraEn: creada.expiraEn
         });
-        expect(AuditLogger.log).toHaveBeenCalledWith({
+        expect(AuditLogger.logWithClient).toHaveBeenCalledWith(expect.anything(), {
             usuarioId: USUARIO_ID,
             accion: "iniciar",
             entidad: "SesionUsuario",
@@ -129,7 +129,7 @@ describe("sesiones persistentes individuales", () => {
     it("revoca solo cuando la guarda atómica confirma inactividad o expiración", async () => {
         const updateMany = vi.fn().mockResolvedValue({ count: 0 });
 
-        vi.mocked(prisma.sesionUsuario.updateMany).mockImplementation(updateMany);
+        simularTransaccion({ sesionUsuario: { updateMany } });
 
         await expect(
             revocarSesionPersistenteSiExpirada(SESION_ID, USUARIO_ID, AHORA)
@@ -160,7 +160,7 @@ describe("sesiones persistentes individuales", () => {
 
     it("persiste el motivo real en la misma guarda atómica de expiración", async () => {
         const updateMany = vi.fn().mockResolvedValue({ count: 1 });
-        vi.mocked(prisma.sesionUsuario.updateMany).mockImplementation(updateMany);
+        simularTransaccion({ sesionUsuario: { updateMany } });
 
         await expect(
             revocarSesionPersistenteSiExpirada(SESION_ID, USUARIO_ID, AHORA, "inactividad")
@@ -177,7 +177,7 @@ describe("sesiones persistentes individuales", () => {
 
     it("persiste la clave de propiedad junto con el motivo de expiración", async () => {
         const updateMany = vi.fn().mockResolvedValue({ count: 1 });
-        vi.mocked(prisma.sesionUsuario.updateMany).mockImplementation(updateMany);
+        simularTransaccion({ sesionUsuario: { updateMany } });
 
         await expect(
             revocarSesionPersistenteSiExpirada(
@@ -200,7 +200,7 @@ describe("sesiones persistentes individuales", () => {
 
     it("audita solo la transición de expiración que gana la guarda atómica", async () => {
         const updateMany = vi.fn().mockResolvedValue({ count: 1 });
-        vi.mocked(prisma.sesionUsuario.updateMany).mockImplementation(updateMany);
+        simularTransaccion({ sesionUsuario: { updateMany } });
 
         await expect(
             revocarSesionPersistenteSiExpirada(
@@ -212,19 +212,20 @@ describe("sesiones persistentes individuales", () => {
             )
         ).resolves.toBe(true);
 
-        expect(AuditLogger.log).toHaveBeenCalledTimes(1);
-        expect(AuditLogger.log).toHaveBeenCalledWith({
+        expect(AuditLogger.logWithClient).toHaveBeenCalledTimes(1);
+        expect(AuditLogger.logWithClient).toHaveBeenCalledWith(expect.anything(), {
             usuarioId: USUARIO_ID,
             accion: "revocar",
             entidad: "SesionUsuario",
             entidadId: SESION_ID,
             detalle: { motivo: "duracion_maxima" }
         });
-        expect(AuditLogger.log).not.toHaveBeenCalledWith(
+        expect(AuditLogger.logWithClient).not.toHaveBeenCalledWith(
+            expect.anything(),
             expect.objectContaining({ detalle: expect.stringContaining("clave-privada") })
         );
 
-        vi.mocked(AuditLogger.log).mockClear();
+        vi.mocked(AuditLogger.logWithClient).mockClear();
         updateMany.mockResolvedValue({ count: 0 });
 
         await expect(
@@ -237,7 +238,7 @@ describe("sesiones persistentes individuales", () => {
             )
         ).resolves.toBe(false);
 
-        expect(AuditLogger.log).not.toHaveBeenCalled();
+        expect(AuditLogger.logWithClient).not.toHaveBeenCalled();
     });
 
     it("audita la primera revocación manual y no los reintentos", async () => {
@@ -253,14 +254,119 @@ describe("sesiones persistentes individuales", () => {
             revocarSesionPersistente(SESION_ID, USUARIO_ID, "manual")
         ).resolves.toBe(false);
 
-        expect(AuditLogger.log).toHaveBeenCalledTimes(1);
-        expect(AuditLogger.log).toHaveBeenCalledWith({
+        expect(AuditLogger.logWithClient).toHaveBeenCalledTimes(1);
+        expect(AuditLogger.logWithClient).toHaveBeenCalledWith(expect.anything(), {
             usuarioId: USUARIO_ID,
             accion: "revocar",
             entidad: "SesionUsuario",
             entidadId: SESION_ID,
             detalle: { motivo: "manual" }
         });
+    });
+
+    it("mantiene transición y auditoría de inicio en la misma transacción", async () => {
+        const create = vi.fn().mockResolvedValue(crearSesionMock({
+            creadaEn: AHORA,
+            ultimaActividad: AHORA,
+            expiraEn: new Date(AHORA.getTime() + DURACION_SESION_SEGUNDOS * 1_000)
+        }));
+        const logWithClient = vi.mocked(AuditLogger.logWithClient);
+        const clienteTransaccional = { sesionUsuario: { create } };
+        simularTransaccion(clienteTransaccional);
+
+        await crearSesionPersistente(USUARIO_ID, AHORA);
+
+        expect(logWithClient).toHaveBeenCalledWith(clienteTransaccional, {
+            usuarioId: USUARIO_ID,
+            accion: "iniciar",
+            entidad: "SesionUsuario",
+            entidadId: SESION_ID
+        });
+        expect(AuditLogger.log).not.toHaveBeenCalled();
+    });
+
+    it("con dos revocaciones simultáneas solo el ganador escribe auditoría en su transacción", async () => {
+        let ganada = false;
+        const logWithClient = vi.mocked(AuditLogger.logWithClient);
+        vi.mocked(prisma.$transaction).mockImplementation(
+            (async (callback: (cliente: unknown) => Promise<unknown>) => {
+                const cliente = {
+                    sesionUsuario: {
+                        updateMany: vi.fn(async () => {
+                            if (ganada) {
+                                return { count: 0 };
+                            }
+                            ganada = true;
+                            return { count: 1 };
+                        })
+                    }
+                };
+                return callback(cliente);
+            }) as never
+        );
+
+        const resultados = await Promise.all([
+            revocarSesionPersistente(SESION_ID, USUARIO_ID, "manual", AHORA),
+            revocarSesionPersistente(SESION_ID, USUARIO_ID, "manual", AHORA)
+        ]);
+
+        expect(resultados).toEqual([true, false]);
+        expect(logWithClient).toHaveBeenCalledTimes(1);
+        expect(AuditLogger.log).not.toHaveBeenCalled();
+    });
+
+    it("revierte la revocación si falla la auditoría dentro de la transacción", async () => {
+        let revocada = false;
+        const clienteTransaccional = {
+            sesionUsuario: {
+                updateMany: vi.fn(async () => {
+                    revocada = true;
+                    return { count: 1 };
+                })
+            }
+        };
+        vi.mocked(AuditLogger.logWithClient).mockRejectedValueOnce(new Error("falló auditoría"));
+        vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback) => {
+            try {
+                return await callback(clienteTransaccional as never);
+            } catch (error) {
+                revocada = false;
+                throw error;
+            }
+        });
+
+        await expect(
+            revocarSesionPersistente(SESION_ID, USUARIO_ID, "manual", AHORA)
+        ).rejects.toThrow("falló auditoría");
+        expect(revocada).toBe(false);
+    });
+
+    it("revierte la creación si falla la auditoría de inicio", async () => {
+        let creada = false;
+        const clienteTransaccional = {
+            sesionUsuario: {
+                create: vi.fn(async () => {
+                    creada = true;
+                    return crearSesionMock({
+                        creadaEn: AHORA,
+                        ultimaActividad: AHORA,
+                        expiraEn: new Date(AHORA.getTime() + DURACION_SESION_SEGUNDOS * 1_000)
+                    });
+                })
+            }
+        };
+        vi.mocked(AuditLogger.logWithClient).mockRejectedValueOnce(new Error("falló auditoría"));
+        vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback) => {
+            try {
+                return await callback(clienteTransaccional as never);
+            } catch (error) {
+                creada = false;
+                throw error;
+            }
+        });
+
+        await expect(crearSesionPersistente(USUARIO_ID, AHORA)).rejects.toThrow("falló auditoría");
+        expect(creada).toBe(false);
     });
 
     it("renueva una sesión válida cuando han pasado al menos sesenta segundos", async () => {

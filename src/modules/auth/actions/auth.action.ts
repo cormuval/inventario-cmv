@@ -257,55 +257,63 @@ export async function cerrarSesionPorExpiracion(
         };
     }
 
-    const revocada = claveCierreNormalizada
-        ? await revocarSesionPersistenteSiExpirada(
-              session.sesionId,
-              session.user.id,
-              ahora,
-              motivoReal,
-              claveCierreNormalizada
-          )
-        : await revocarSesionPersistenteSiExpirada(
-              session.sesionId,
-              session.user.id,
-              ahora,
-              motivoReal
-          );
+    try {
+        const revocada = claveCierreNormalizada
+            ? await revocarSesionPersistenteSiExpirada(
+                  session.sesionId,
+                  session.user.id,
+                  ahora,
+                  motivoReal,
+                  claveCierreNormalizada
+              )
+            : await revocarSesionPersistenteSiExpirada(
+                  session.sesionId,
+                  session.user.id,
+                  ahora,
+                  motivoReal
+              );
 
-    if (!revocada) {
-        sesionPersistente = await obtenerSesionPersistente(session.sesionId);
-        const ahoraPosterior = Date.now();
+        if (!revocada) {
+            sesionPersistente = await obtenerSesionPersistente(session.sesionId);
+            const ahoraPosterior = Date.now();
 
-        if (sesionPersistente && estaActiva(sesionPersistente, ahoraPosterior)) {
-            return {
-                estado: "activa",
-                estadoActividad: crearEstadoActividad(sesionPersistente, ahoraPosterior)
-            };
-        }
-
-        if (sesionPersistente) {
-            if (sesionPersistente.revocadaEn !== null) {
-                const motivoConfirmado = obtenerMotivoRevocacionConfirmado(sesionPersistente);
-                await limpiarSesionSinNavegar();
-                return motivoConfirmado
-                    ? {
-                          estado: "cerrada",
-                          motivo: motivoConfirmado,
-                          revocacion: esRevocacionPropia(
-                              sesionPersistente,
-                              claveCierreNormalizada
-                          )
-                              ? "propia"
-                              : "previa"
-                      }
-                    : { estado: "invalida" };
+            if (sesionPersistente && estaActiva(sesionPersistente, ahoraPosterior)) {
+                return {
+                    estado: "activa",
+                    estadoActividad: crearEstadoActividad(sesionPersistente, ahoraPosterior)
+                };
             }
 
-            motivoReal = obtenerMotivoVencimiento(sesionPersistente, ahoraPosterior) ?? motivoReal;
+            if (sesionPersistente) {
+                if (sesionPersistente.revocadaEn !== null) {
+                    const motivoConfirmado = obtenerMotivoRevocacionConfirmado(sesionPersistente);
+                    await limpiarSesionSinNavegar();
+                    return motivoConfirmado
+                        ? {
+                              estado: "cerrada",
+                              motivo: motivoConfirmado,
+                              revocacion: esRevocacionPropia(
+                                  sesionPersistente,
+                                  claveCierreNormalizada
+                              )
+                                  ? "propia"
+                                  : "previa"
+                          }
+                        : { estado: "invalida" };
+                }
+
+                motivoReal = obtenerMotivoVencimiento(sesionPersistente, ahoraPosterior) ?? motivoReal;
+            }
+        }
+
+        await limpiarSesionSinNavegar();
+
+        return { estado: "cerrada", motivo: motivoReal, revocacion: "propia" };
+    } catch (error) {
+        try {
+            await limpiarSesionSinNavegar();
+        } finally {
+            throw error;
         }
     }
-
-    await limpiarSesionSinNavegar();
-
-    return { estado: "cerrada", motivo: motivoReal, revocacion: "propia" };
 }
