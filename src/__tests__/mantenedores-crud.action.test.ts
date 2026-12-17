@@ -1099,10 +1099,10 @@ describe("Mantenedores CRUD - Server Actions", () => {
     });
 
     describe("Usuario CRUD", () => {
-        function formularioUsuario(email: string): FormData {
+        function formularioUsuario(email: string, nombre = "Usuario"): FormData {
             const formData = new FormData();
             formData.set("id", "usuario-2");
-            formData.set("nombre", "Usuario");
+            formData.set("nombre", nombre);
             formData.set("apPaterno", "Prueba");
             formData.set("rolId", "R07");
             formData.set("centroId", "centro-1");
@@ -1112,6 +1112,34 @@ describe("Mantenedores CRUD - Server Actions", () => {
         }
 
         it("revoca todas las sesiones activas al cambiar el correo dentro de la transacción", async () => {
+            const operaciones: string[] = [];
+            const clienteTransaccional = {
+                usuario: {
+                    update: vi.fn(async () => {
+                        operaciones.push("actualizar usuario");
+                        return { id: "usuario-2" };
+                    })
+                },
+                encargadosBodega: {
+                    deleteMany: vi.fn(async () => {
+                        operaciones.push("eliminar encargos");
+                        return { count: 0 };
+                    }),
+                    createMany: vi.fn()
+                },
+                sesionUsuario: {
+                    updateMany: vi.fn(async () => {
+                        operaciones.push("revocar sesiones");
+                        return { count: 2 };
+                    })
+                }
+            };
+            vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback) => {
+                operaciones.push("iniciar transacción");
+                const resultado = await callback(clienteTransaccional as never);
+                operaciones.push("confirmar transacción");
+                return resultado;
+            });
             vi.mocked(prisma.usuario.findUnique).mockResolvedValue({
                 id: "usuario-2",
                 nombre: "Usuario",
@@ -1130,7 +1158,14 @@ describe("Mantenedores CRUD - Server Actions", () => {
             const resultado = await editarUsuario(initialActionState, formularioUsuario("NUEVO@CMVALPARAISO.CL"));
 
             expect(resultado.ok, resultado.message).toBe(true);
-            expect(prisma.sesionUsuario.updateMany).toHaveBeenCalledWith({
+            expect(operaciones).toEqual([
+                "iniciar transacción",
+                "actualizar usuario",
+                "eliminar encargos",
+                "revocar sesiones",
+                "confirmar transacción"
+            ]);
+            expect(clienteTransaccional.sesionUsuario.updateMany).toHaveBeenCalledWith({
                 where: { usuarioId: "usuario-2", revocadaEn: null },
                 data: {
                     revocadaEn: expect.any(Date),
@@ -1138,6 +1173,8 @@ describe("Mantenedores CRUD - Server Actions", () => {
                     claveCierre: null
                 }
             });
+            expect(prisma.usuario.update).not.toHaveBeenCalled();
+            expect(prisma.sesionUsuario.updateMany).not.toHaveBeenCalled();
         });
 
         it("no revoca sesiones al editar campos distintos del correo", async () => {
@@ -1156,9 +1193,77 @@ describe("Mantenedores CRUD - Server Actions", () => {
             } as never);
             vi.mocked(prisma.usuario.update).mockResolvedValue({ id: "usuario-2" } as never);
 
-            const resultado = await editarUsuario(initialActionState, formularioUsuario("USUARIO@CMVALPARAISO.CL"));
+            const resultado = await editarUsuario(
+                initialActionState,
+                formularioUsuario("USUARIO@CMVALPARAISO.CL", "Usuario Renombrado")
+            );
 
             expect(resultado.ok, resultado.message).toBe(true);
+            expect(prisma.usuario.update).toHaveBeenCalledWith({
+                where: { id: "usuario-2" },
+                data: expect.objectContaining({
+                    nombre: "Usuario Renombrado",
+                    email: "usuario@cmvalparaiso.cl"
+                })
+            });
+            expect(prisma.sesionUsuario.updateMany).not.toHaveBeenCalled();
+        });
+
+        it("propaga el error de revocación y revierte la transacción administrativa", async () => {
+            const estado = {
+                email: "anterior@cmvalparaiso.cl",
+                sesionesRevocadas: 0
+            };
+            const estadoInicial = { ...estado };
+            let huboRollback = false;
+            const clienteTransaccional = {
+                usuario: {
+                    update: vi.fn(async (argumentos: { data: { email: string } }) => {
+                        estado.email = argumentos.data.email;
+                        return { id: "usuario-2" };
+                    })
+                },
+                encargadosBodega: {
+                    deleteMany: vi.fn(async () => ({ count: 0 })),
+                    createMany: vi.fn()
+                },
+                sesionUsuario: {
+                    updateMany: vi.fn(async () => {
+                        estado.sesionesRevocadas = 2;
+                        throw new Error("falló la revocación");
+                    })
+                }
+            };
+            vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback) => {
+                try {
+                    return await callback(clienteTransaccional as never);
+                } catch (error) {
+                    estado.email = estadoInicial.email;
+                    estado.sesionesRevocadas = estadoInicial.sesionesRevocadas;
+                    huboRollback = true;
+                    throw error;
+                }
+            });
+            vi.mocked(prisma.usuario.findUnique).mockResolvedValue({
+                id: "usuario-2",
+                nombre: "Usuario",
+                apPaterno: "Prueba",
+                apMaterno: null,
+                rolId: "R07",
+                centroId: "centro-1",
+                bodegaId: null,
+                telefono: null,
+                email: estado.email,
+                estado: true,
+                encargos: []
+            } as never);
+
+            const resultado = await editarUsuario(initialActionState, formularioUsuario("NUEVO@CMVALPARAISO.CL"));
+
+            expect(resultado).toEqual({ ok: false, message: "falló la revocación" });
+            expect(huboRollback).toBe(true);
+            expect(estado).toEqual(estadoInicial);
+            expect(prisma.usuario.update).not.toHaveBeenCalled();
             expect(prisma.sesionUsuario.updateMany).not.toHaveBeenCalled();
         });
     });
