@@ -32,6 +32,7 @@ import {
     actualizarBodegaTransaccional,
     cambiarEstadoBodegaTransaccional
 } from "@/modules/mantenedores/utils/bodega-transaccional";
+import { normalizarEmail } from "@/modules/auth/utils/dominio";
 import {
     cambiarCentroTransaccional,
     crearBodegaTransaccional
@@ -609,7 +610,8 @@ export async function editarUsuario(prevState: ActionState, formData: FormData):
         if ((previo.apMaterno ?? null) !== (parsed.apMaterno ?? null)) {
             cambios.apMaterno = { antes: previo.apMaterno, despues: parsed.apMaterno ?? null };
         }
-        if (previo.email !== parsed.email) {
+        const cambioCorreo = normalizarEmail(previo.email) !== normalizarEmail(parsed.email);
+        if (cambioCorreo) {
             cambios.email = { antes: previo.email, despues: parsed.email };
         }
         if ((previo.telefono ?? null) !== (parsed.telefono ?? null)) {
@@ -663,6 +665,20 @@ export async function editarUsuario(prevState: ActionState, formData: FormData):
                         rolId: parsed.rolId,
                         email: parsed.email
                     }))
+                });
+            }
+
+            if (cambioCorreo) {
+                await tx.sesionUsuario.updateMany({
+                    where: {
+                        usuarioId: parsed.id,
+                        revocadaEn: null
+                    },
+                    data: {
+                        revocadaEn: new Date(),
+                        motivoRevocacion: null,
+                        claveCierre: null
+                    }
                 });
             }
         });

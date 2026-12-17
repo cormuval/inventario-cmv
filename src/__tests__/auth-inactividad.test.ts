@@ -326,6 +326,28 @@ describe("integración de inactividad con Auth.js", () => {
         );
     });
 
+    it("rechaza el contexto si el JWT conserva el correo anterior del usuario", async () => {
+        authMock.mockResolvedValue({
+            user: { id: usuarioActivo.id, email: "correo-anterior@cmvalparaiso.cl" },
+            sesionId: sesionPersistente.id
+        });
+
+        await expect(obtenerContextoSesion()).resolves.toBeNull();
+        expect(persistentMocks.validarYRenovarSesion).not.toHaveBeenCalled();
+    });
+
+    it("compara el correo normalizado aunque el JWT incluya mayúsculas y espacios", async () => {
+        authMock.mockResolvedValue({
+            user: { id: usuarioActivo.id, email: "  ANA@CMVALPARAISO.CL " },
+            sesionId: sesionPersistente.id
+        });
+
+        await expect(obtenerContextoSesion()).resolves.toMatchObject({
+            user: { id: usuarioActivo.id, email: usuarioActivo.email }
+        });
+        expect(persistentMocks.validarYRenovarSesion).toHaveBeenCalled();
+    });
+
     it.each([
         ["sin sesionId", { user: { id: usuarioActivo.id, email: usuarioActivo.email } }],
         ["id de sesión legado", { user: { id: usuarioActivo.id, email: usuarioActivo.email }, sesionId: undefined }],

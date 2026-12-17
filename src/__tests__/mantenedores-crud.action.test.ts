@@ -19,7 +19,8 @@ import {
     toggleEstadoBodega,
     crearUnidad,
     editarUnidad,
-    toggleEstadoUnidad
+    toggleEstadoUnidad,
+    editarUsuario
 } from "@/modules/mantenedores/actions/mantenedores.action";
 import { initialActionState } from "@/shared/types/action-state";
 
@@ -60,7 +61,15 @@ vi.mock("@/shared/lib/prisma", () => ({
         },
         usuario: {
             count: vi.fn(),
-            findUnique: vi.fn()
+            findUnique: vi.fn(),
+            update: vi.fn()
+        },
+        encargadosBodega: {
+            deleteMany: vi.fn(),
+            createMany: vi.fn()
+        },
+        sesionUsuario: {
+            updateMany: vi.fn()
         },
         stock: {
             findFirst: vi.fn(),
@@ -100,6 +109,7 @@ describe("Mantenedores CRUD - Server Actions", () => {
         vi.clearAllMocks();
         vi.mocked(authLib.requireSessionUser).mockResolvedValue(adminUser);
         vi.mocked(prisma.centro.findUnique).mockResolvedValue({ estado: true } as never);
+        vi.mocked(prisma.bodega.findMany).mockResolvedValue([] as never);
         vi.mocked(bloquearCentroPorId).mockImplementation(async () => {
             const centro = await prisma.centro.findUnique({ where: { id: "centro-bloqueado" } });
             if (!centro) {
@@ -1085,6 +1095,71 @@ describe("Mantenedores CRUD - Server Actions", () => {
                 where: { id: "u-1" },
                 data: { estado: false }
             });
+        });
+    });
+
+    describe("Usuario CRUD", () => {
+        function formularioUsuario(email: string): FormData {
+            const formData = new FormData();
+            formData.set("id", "usuario-2");
+            formData.set("nombre", "Usuario");
+            formData.set("apPaterno", "Prueba");
+            formData.set("rolId", "R07");
+            formData.set("centroId", "centro-1");
+            formData.set("email", email);
+            formData.set("estado", "true");
+            return formData;
+        }
+
+        it("revoca todas las sesiones activas al cambiar el correo dentro de la transacción", async () => {
+            vi.mocked(prisma.usuario.findUnique).mockResolvedValue({
+                id: "usuario-2",
+                nombre: "Usuario",
+                apPaterno: "Prueba",
+                apMaterno: null,
+                rolId: "R07",
+                centroId: "centro-1",
+                bodegaId: null,
+                telefono: null,
+                email: "anterior@cmvalparaiso.cl",
+                estado: true,
+                encargos: []
+            } as never);
+            vi.mocked(prisma.usuario.update).mockResolvedValue({ id: "usuario-2" } as never);
+
+            const resultado = await editarUsuario(initialActionState, formularioUsuario("NUEVO@CMVALPARAISO.CL"));
+
+            expect(resultado.ok, resultado.message).toBe(true);
+            expect(prisma.sesionUsuario.updateMany).toHaveBeenCalledWith({
+                where: { usuarioId: "usuario-2", revocadaEn: null },
+                data: {
+                    revocadaEn: expect.any(Date),
+                    motivoRevocacion: null,
+                    claveCierre: null
+                }
+            });
+        });
+
+        it("no revoca sesiones al editar campos distintos del correo", async () => {
+            vi.mocked(prisma.usuario.findUnique).mockResolvedValue({
+                id: "usuario-2",
+                nombre: "Usuario",
+                apPaterno: "Prueba",
+                apMaterno: null,
+                rolId: "R07",
+                centroId: "centro-1",
+                bodegaId: null,
+                telefono: null,
+                email: "usuario@cmvalparaiso.cl",
+                estado: true,
+                encargos: []
+            } as never);
+            vi.mocked(prisma.usuario.update).mockResolvedValue({ id: "usuario-2" } as never);
+
+            const resultado = await editarUsuario(initialActionState, formularioUsuario("USUARIO@CMVALPARAISO.CL"));
+
+            expect(resultado.ok, resultado.message).toBe(true);
+            expect(prisma.sesionUsuario.updateMany).not.toHaveBeenCalled();
         });
     });
 });

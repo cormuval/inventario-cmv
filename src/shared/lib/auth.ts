@@ -134,6 +134,10 @@ export async function obtenerContextoSesion(
         return null;
     }
 
+    if (normalizarEmail(usuario.email) !== email) {
+        return null;
+    }
+
     const sesionPersistente = await validarYRenovarSesion(sesionId, usuarioId, {
         renovar: opciones.renovar ?? true
     });
