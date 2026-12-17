@@ -105,6 +105,7 @@ describe("ControlInactividadSesion", () => {
     });
 
     afterEach(() => {
+        cerrarExpiracionMock.mockReset();
         if (ubicacionOriginal) {
             Object.defineProperty(window, "location", ubicacionOriginal);
         }
@@ -319,6 +320,41 @@ describe("ControlInactividadSesion", () => {
         await flushPromises();
         expect(cerrarExpiracionMock).toHaveBeenCalledTimes(2);
         expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
+
+    it("desmonta el contenido protegido al vencer sin red y reintenta el cierre al volver online", async () => {
+        cerrarExpiracionMock.mockReset();
+        cerrarExpiracionMock
+            .mockRejectedValueOnce(new Error("sin red"))
+            .mockResolvedValueOnce({
+                estado: "cerrada",
+                motivo: "inactividad",
+                revocacion: "propia"
+            });
+
+        render(
+            <ControlInactividadSesion
+                estadoInicial={estadoInicial({ inactividadExpiraEnMs: AHORA + 1_000 })}
+            >
+                <div data-testid="contenido-protegido">Información confidencial</div>
+            </ControlInactividadSesion>
+        );
+
+        act(() => {
+            vi.advanceTimersByTime(1_000);
+        });
+        await flushPromises();
+
+        expect(screen.queryByTestId("contenido-protegido")).not.toBeInTheDocument();
+        expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+
+        act(() => {
+            window.dispatchEvent(new Event("online"));
+        });
+        await flushPromises();
+
+        expect(cerrarExpiracionMock).toHaveBeenCalledTimes(2);
+        expect(asignarUbicacion).toHaveBeenCalledWith("/auth/login?error=sesion_inactividad");
     });
 
     it("difunde después de confirmar el servidor y navega solo después de difundir", async () => {

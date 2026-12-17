@@ -315,6 +315,32 @@ describe("acciones de inactividad de sesión", () => {
         expect(orden).toEqual(["revocar", "signOut"]);
     });
 
+    it("acepta la identidad limitada solo para completar el cierre y no consulta el contexto de negocio", async () => {
+        authMock.mockResolvedValueOnce({
+            user: { id: "usuario-1" },
+            sesionId: "sesion-1",
+            cierrePendiente: true
+        });
+        readSessionMock.mockResolvedValueOnce({
+            id: "sesion-1",
+            usuarioId: "usuario-1",
+            ultimaActividad: new Date("2026-12-16T11:34:59.000Z"),
+            expiraEn: EXPIRACION_ABSOLUTA,
+            revocadaEn: null,
+            motivoRevocacion: null,
+            claveCierre: null
+        });
+
+        await expect(cerrarSesionPorExpiracion("inactividad")).resolves.toEqual({
+            estado: "cerrada",
+            motivo: "inactividad",
+            revocacion: "propia"
+        });
+
+        expect(contextMock).not.toHaveBeenCalled();
+        expect(signOutMock).toHaveBeenCalledWith({ redirect: false });
+    });
+
     it("ejecuta signOut aunque la revocación de la sesión falle", async () => {
         revokeMock.mockRejectedValueOnce(new Error("base de datos no disponible"));
 

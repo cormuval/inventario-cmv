@@ -48,6 +48,7 @@ export interface EstadoInactividadCliente extends EstadoInactividad {
     cierreEnCurso: boolean;
     cierreError: boolean;
     cierreConfirmado: boolean;
+    bloqueada: boolean;
     cerrarSesionManual: () => Promise<void>;
     seguirConectado: () => Promise<void>;
 }
@@ -122,6 +123,7 @@ export function useInactividadSesion(
     const cierreConfirmadoRef = useRef(false);
     const cierreDifundidoRef = useRef(false);
     const cierreDifusionSolicitadaRef = useRef(false);
+    const motivoExpiracionRef = useRef<MotivoCierreSesion | null>(null);
     const claveCierreRef = useRef<string | null>(null);
     if (claveCierreRef.current === null) {
         claveCierreRef.current = generarClaveCierre();
@@ -189,6 +191,7 @@ export function useInactividadSesion(
             }
 
             expiracionIniciadaRef.current = true;
+            motivoExpiracionRef.current = motivo;
             if (cierreReintentoTimerRef.current !== null) {
                 window.clearTimeout(cierreReintentoTimerRef.current);
                 cierreReintentoTimerRef.current = null;
@@ -203,6 +206,7 @@ export function useInactividadSesion(
                     if (resultado?.estado === "activa") {
                         const estadoFresco = aplicarEstado(resultado.estadoActividad);
                         expiracionIniciadaRef.current = false;
+                        motivoExpiracionRef.current = null;
                         cierreDifundidoRef.current = false;
                         cierreDifusionSolicitadaRef.current = false;
                         cierreReintentosRef.current = 0;
@@ -490,6 +494,21 @@ export function useInactividadSesion(
     }, [cerrarSesionManualInterno]);
 
     useEffect(() => {
+        const reintentarAlVolverOnline = (): void => {
+            const motivo = motivoExpiracionRef.current;
+            if (!motivo || cierreConfirmadoRef.current) {
+                return;
+            }
+
+            cierreReintentosRef.current = 0;
+            ejecutarCierreExpiracionRef.current(motivo, true, false);
+        };
+
+        window.addEventListener("online", reintentarAlVolverOnline);
+        return () => window.removeEventListener("online", reintentarAlVolverOnline);
+    }, []);
+
+    useEffect(() => {
         const registrarEvento = (): void => {
             void renovar(false);
         };
@@ -524,6 +543,7 @@ export function useInactividadSesion(
         cierreEnCurso,
         cierreError,
         cierreConfirmado,
+        bloqueada: calculo.fase === "vencida" && !cierreConfirmado,
         cerrarSesionManual,
         seguirConectado: () => renovar(true)
     };

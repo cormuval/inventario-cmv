@@ -9,8 +9,15 @@ const autorizado = authConfig.callbacks?.authorized as AuthorizedCallback;
 
 type JwtCallback = NonNullable<NonNullable<typeof authConfig.callbacks>["jwt"]>;
 
-function request(href: string): Parameters<AuthorizedCallback>[0]["request"] {
-    return { nextUrl: new URL(href) } as Parameters<AuthorizedCallback>[0]["request"];
+function request(
+    href: string,
+    opciones: { method?: string; headers?: HeadersInit } = {}
+): Parameters<AuthorizedCallback>[0]["request"] {
+    return {
+        nextUrl: new URL(href),
+        method: opciones.method ?? "GET",
+        headers: new Headers(opciones.headers)
+    } as Parameters<AuthorizedCallback>[0]["request"];
 }
 
 describe("middleware de sesiones persistentes", () => {
@@ -27,6 +34,36 @@ describe("middleware de sesiones persistentes", () => {
                 cierrePendiente: true
             } as never,
             request: request("http://localhost/stock")
+        });
+
+        expect(resultado).toBeInstanceOf(Response);
+        expect((resultado as Response).headers.get("location")).toBe(
+            `http://localhost${RUTA_LOGIN}?error=${CODIGO_CIERRE_SESION.DURACION_MAXIMA}`
+        );
+    });
+
+    it("permite atravesar el middleware al canal real de Server Action para completar el cierre pendiente", () => {
+        const resultado = autorizado({
+            auth: {
+                user: { id: "usuario-1" },
+                cierrePendiente: true
+            } as never,
+            request: request("http://localhost/stock", {
+                method: "POST",
+                headers: { "next-action": "accion-de-cierre" }
+            })
+        });
+
+        expect(resultado).toBe(true);
+    });
+
+    it("no abre el canal limitado para un POST que no sea Server Action", () => {
+        const resultado = autorizado({
+            auth: {
+                user: { id: "usuario-1" },
+                cierrePendiente: true
+            } as never,
+            request: request("http://localhost/stock", { method: "POST" })
         });
 
         expect(resultado).toBeInstanceOf(Response);

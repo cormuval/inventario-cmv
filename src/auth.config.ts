@@ -87,6 +87,14 @@ export const authConfig = {
             }
 
             if (auth?.cierrePendiente === true) {
+                // Next.js identifica las invocaciones de Server Actions con `next-action`
+                // en un POST. Solo se deja pasar ese canal para que la acción de cierre
+                // pueda validar la identidad limitada; las acciones de negocio siguen
+                // rechazando `cierrePendiente` en `obtenerContextoSesion`.
+                if (request.method === "POST" && request.headers.get("next-action")) {
+                    return true;
+                }
+
                 return Response.redirect(
                     new URL(
                         `${RUTA_LOGIN}?error=${CODIGO_CIERRE_SESION.DURACION_MAXIMA}`,

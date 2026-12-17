@@ -8,14 +8,15 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
     size?: "sm" | "md";
 }
 
-export function Button({
+export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function Button({
     className,
     variant = "default",
     size = "md",
     ...props
-}: ButtonProps): React.ReactElement {
+}, ref): React.ReactElement {
     return (
         <button
+            ref={ref}
             className={cn(
                 "inline-flex items-center justify-center gap-2 rounded-md border text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
                 size === "sm" ? "h-8 px-3" : "h-10 px-4",
@@ -29,4 +30,6 @@ export function Button({
             {...props}
         />
     );
-}
+});
+
+Button.displayName = "Button";
