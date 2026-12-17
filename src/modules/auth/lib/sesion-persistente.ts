@@ -9,6 +9,7 @@ import {
 
 // lib
 import { prisma } from "@/shared/lib/prisma";
+import { AuditLogger } from "@/shared/lib/logger";
 
 export interface EstadoSesionPersistente {
     id: string;
@@ -17,7 +18,16 @@ export interface EstadoSesionPersistente {
     expiraEn: Date;
 }
 
-export type MotivoRevocacionSesion = "inactividad" | "duracion_maxima";
+export type MotivoRevocacionSesion =
+    | "manual"
+    | "inactividad"
+    | "duracion_maxima"
+    | "cambio_correo";
+
+export type MotivoCierrePorExpiracion = Extract<
+    MotivoRevocacionSesion,
+    "inactividad" | "duracion_maxima"
+>;
 
 export interface EstadoSesionPersistenteCompleto extends EstadoSesionPersistente {
     revocadaEn: Date | null;
@@ -53,8 +63,10 @@ function aEstadoSesionCompleto(sesion: RegistroSesion): EstadoSesionPersistenteC
         ...aEstadoSesion(sesion),
         revocadaEn: sesion.revocadaEn,
         motivoRevocacion:
+            sesion.motivoRevocacion === "manual" ||
             sesion.motivoRevocacion === "inactividad" ||
-            sesion.motivoRevocacion === "duracion_maxima"
+            sesion.motivoRevocacion === "duracion_maxima" ||
+            sesion.motivoRevocacion === "cambio_correo"
                 ? sesion.motivoRevocacion
                 : null,
         claveCierre: sesion.claveCierre
@@ -102,7 +114,7 @@ export async function crearSesionPersistente(
 ): Promise<EstadoSesionPersistente> {
     const expiraEn = new Date(ahora.getTime() + DURACION_SESION_SEGUNDOS * 1_000);
 
-    return prisma.$transaction(async (tx) => {
+    const estado = await prisma.$transaction(async (tx) => {
         const sesion = await tx.sesionUsuario.create({
             data: {
                 usuarioId,
@@ -114,6 +126,15 @@ export async function crearSesionPersistente(
 
         return aEstadoSesion(sesion);
     });
+
+    await AuditLogger.log({
+        usuarioId,
+        accion: "iniciar",
+        entidad: "SesionUsuario",
+        entidadId: estado.id
+    });
+
+    return estado;
 }
 
 export async function validarYRenovarSesion(
@@ -184,18 +205,34 @@ export async function validarYRenovarSesion(
 
 export async function revocarSesionPersistente(
     sesionId: string,
-    usuarioId?: string
-): Promise<void> {
-    await prisma.$transaction(async (tx) => {
-        await tx.sesionUsuario.updateMany({
+    usuarioId?: string,
+    motivo: MotivoRevocacionSesion = "manual",
+    ahora: Date = new Date()
+): Promise<boolean> {
+    const resultado = await prisma.$transaction(async (tx) => {
+        return tx.sesionUsuario.updateMany({
             where: {
                 id: sesionId,
                 ...(usuarioId !== undefined ? { usuarioId } : {}),
                 revocadaEn: null
             },
-            data: { revocadaEn: new Date(), motivoRevocacion: null, claveCierre: null }
+            data: { revocadaEn: ahora, motivoRevocacion: motivo, claveCierre: null }
         });
     });
+
+    if (resultado.count === 0) {
+        return false;
+    }
+
+    await AuditLogger.log({
+        usuarioId,
+        accion: "revocar",
+        entidad: "SesionUsuario",
+        entidadId: sesionId,
+        detalle: { motivo }
+    });
+
+    return true;
 }
 
 /** Revoca únicamente si el vencimiento ya quedó confirmado en una guarda atómica. */
@@ -203,7 +240,7 @@ export async function revocarSesionPersistenteSiExpirada(
     sesionId: string,
     usuarioId: string,
     ahora: Date = new Date(),
-    motivo: MotivoRevocacionSesion = "inactividad",
+    motivo: MotivoCierrePorExpiracion = "inactividad",
     claveCierre: string | null = null
 ): Promise<boolean> {
     const corteInactividad = new Date(
@@ -222,5 +259,17 @@ export async function revocarSesionPersistenteSiExpirada(
         data: { revocadaEn: ahora, motivoRevocacion: motivo, claveCierre }
     });
 
-    return resultado.count > 0;
+    if (resultado.count === 0) {
+        return false;
+    }
+
+    await AuditLogger.log({
+        usuarioId,
+        accion: "revocar",
+        entidad: "SesionUsuario",
+        entidadId: sesionId,
+        detalle: { motivo }
+    });
+
+    return true;
 }

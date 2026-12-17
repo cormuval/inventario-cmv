@@ -14,14 +14,14 @@ import {
     revocarSesionPersistente,
     revocarSesionPersistenteSiExpirada,
     type EstadoSesionPersistenteCompleto,
-    type MotivoRevocacionSesion
+    type MotivoCierrePorExpiracion
 } from "@/modules/auth/lib/sesion-persistente";
 import { obtenerContextoSesion } from "@/shared/lib/auth";
 
 // types
 import type { Session } from "next-auth";
 
-export type MotivoCierreSesion = MotivoRevocacionSesion;
+export type MotivoCierreSesion = MotivoCierrePorExpiracion;
 
 export interface EstadoActividadCliente {
     sesionId: string;

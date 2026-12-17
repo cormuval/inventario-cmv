@@ -127,6 +127,12 @@ otro usuario devuelve una sesion no valida; `requireSessionUser()` conserva su e
 sesion no valida. Los tokens antiguos emitidos sin `sesionId` se rechazan y requieren
 iniciar sesion nuevamente.
 
+El canal de cierre es una excepcion limitada: un token con `cierrePendiente` solo puede
+completar `cerrarSesionPorExpiracion` o limpiar su propia cookie, después de comprobar
+usuario, `sesionId` y motivo en el servidor. No habilita ninguna consulta ni mutación de
+negocio. Un mensaje, solicitud o cookie con un `sesionId` distinto se considera obsoleto y
+no puede revocar ni limpiar la sesión vigente.
+
 La renovacion persistente se limita a una escritura por minuto. Las peticiones automaticas
 futuras pueden validar sin renovar para no mantener una sesion artificialmente activa.
 
@@ -163,7 +169,22 @@ El login distingue los dos motivos de cierre:
 - Duracion maxima: `Tu sesión alcanzó su duración máxima. Vuelve a iniciar sesión para continuar.`
 
 El cierre por inactividad no conserva formularios sin guardar. Un fallo de red no extiende el
-plazo local ni permite continuar operando después del vencimiento confirmado.
+plazo local ni permite continuar operando después del vencimiento confirmado. Si el plazo
+vence sin red, la interfaz retira y desmonta el contenido protegido, conserva únicamente el
+estado mínimo para reintentar el cierre y lo completa al recibir `online`; mientras tanto no
+se muestran ni se habilitan operaciones de negocio.
+
+Cambiar administrativamente el correo de un funcionario revoca, dentro de la misma
+transacción, todas sus sesiones activas con motivo `cambio_correo`. Un JWT que conserve el
+correo anterior no obtiene contexto aunque el funcionario siga activo hasta que vuelva a
+autenticarse con el correo vigente.
+
+Cada fila `SesionUsuario` produce un único evento de auditoría `iniciar` al crearse. La
+primera transición efectiva de activa a revocada produce un único evento `revocar`; la
+guarda atómica `revocadaEn = null` hace que reintentos, carreras y cierres obsoletos no
+dupliquen el evento. El evento identifica solo `SesionUsuario` y su ID, el usuario y, para
+el cierre, el motivo (`manual`, `inactividad`, `duracion_maxima` o `cambio_correo`). No se
+registran correo, token, cookie, clave idempotente ni otros secretos.
 
 ## 8. Datos iniciales
 
@@ -258,5 +279,4 @@ ausencia preexistente de configuracion ESLint migrada; no se modifico esa config
 ## 13. Trabajo futuro
 
 - ABM de funcionarios desde `/mantenedores` para no depender del seed.
-- Registrar los inicios y cierres de sesion con `AuditLogger`.
 - Definir las variables `AUTH_*` del entorno productivo y su redirect URI.

@@ -1169,12 +1169,19 @@ describe("Mantenedores CRUD - Server Actions", () => {
                 where: { usuarioId: "usuario-2", revocadaEn: null },
                 data: {
                     revocadaEn: expect.any(Date),
-                    motivoRevocacion: null,
+                    motivoRevocacion: "cambio_correo",
                     claveCierre: null
                 }
             });
             expect(prisma.usuario.update).not.toHaveBeenCalled();
             expect(prisma.sesionUsuario.updateMany).not.toHaveBeenCalled();
+            expect(AuditLogger.log).toHaveBeenCalledWith({
+                usuarioId: "admin-1",
+                accion: "revocar",
+                entidad: "SesionUsuario",
+                entidadId: "usuario-2",
+                detalle: { motivo: "cambio_correo" }
+            });
         });
 
         it("no revoca sesiones al editar campos distintos del correo", async () => {

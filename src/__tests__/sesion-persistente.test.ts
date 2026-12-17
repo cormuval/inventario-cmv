@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DURACION_SESION_SEGUNDOS, INACTIVIDAD_SESION_SEGUNDOS, INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS } from "@/config/auth";
 import { prisma } from "@/shared/lib/prisma";
+import { AuditLogger } from "@/shared/lib/logger";
 import {
     crearSesionPersistente,
     obtenerSesionPersistente,
@@ -19,6 +20,10 @@ vi.mock("@/shared/lib/prisma", () => ({
             updateMany: vi.fn()
         }
     }
+}));
+
+vi.mock("@/shared/lib/logger", () => ({
+    AuditLogger: { log: vi.fn() }
 }));
 
 interface SesionMock {
@@ -85,6 +90,12 @@ describe("sesiones persistentes individuales", () => {
             usuarioId: USUARIO_ID,
             ultimaActividad: AHORA,
             expiraEn: creada.expiraEn
+        });
+        expect(AuditLogger.log).toHaveBeenCalledWith({
+            usuarioId: USUARIO_ID,
+            accion: "iniciar",
+            entidad: "SesionUsuario",
+            entidadId: SESION_ID
         });
     });
 
@@ -185,6 +196,71 @@ describe("sesiones persistentes individuales", () => {
                 claveCierre: "cierre-ganador"
             }
         }));
+    });
+
+    it("audita solo la transición de expiración que gana la guarda atómica", async () => {
+        const updateMany = vi.fn().mockResolvedValue({ count: 1 });
+        vi.mocked(prisma.sesionUsuario.updateMany).mockImplementation(updateMany);
+
+        await expect(
+            revocarSesionPersistenteSiExpirada(
+                SESION_ID,
+                USUARIO_ID,
+                AHORA,
+                "duracion_maxima",
+                "clave-privada-no-auditable"
+            )
+        ).resolves.toBe(true);
+
+        expect(AuditLogger.log).toHaveBeenCalledTimes(1);
+        expect(AuditLogger.log).toHaveBeenCalledWith({
+            usuarioId: USUARIO_ID,
+            accion: "revocar",
+            entidad: "SesionUsuario",
+            entidadId: SESION_ID,
+            detalle: { motivo: "duracion_maxima" }
+        });
+        expect(AuditLogger.log).not.toHaveBeenCalledWith(
+            expect.objectContaining({ detalle: expect.stringContaining("clave-privada") })
+        );
+
+        vi.mocked(AuditLogger.log).mockClear();
+        updateMany.mockResolvedValue({ count: 0 });
+
+        await expect(
+            revocarSesionPersistenteSiExpirada(
+                SESION_ID,
+                USUARIO_ID,
+                AHORA,
+                "duracion_maxima",
+                "reintento"
+            )
+        ).resolves.toBe(false);
+
+        expect(AuditLogger.log).not.toHaveBeenCalled();
+    });
+
+    it("audita la primera revocación manual y no los reintentos", async () => {
+        const updateMany = vi.fn()
+            .mockResolvedValueOnce({ count: 1 })
+            .mockResolvedValueOnce({ count: 0 });
+        simularTransaccion({ sesionUsuario: { updateMany } });
+
+        await expect(
+            revocarSesionPersistente(SESION_ID, USUARIO_ID, "manual")
+        ).resolves.toBe(true);
+        await expect(
+            revocarSesionPersistente(SESION_ID, USUARIO_ID, "manual")
+        ).resolves.toBe(false);
+
+        expect(AuditLogger.log).toHaveBeenCalledTimes(1);
+        expect(AuditLogger.log).toHaveBeenCalledWith({
+            usuarioId: USUARIO_ID,
+            accion: "revocar",
+            entidad: "SesionUsuario",
+            entidadId: SESION_ID,
+            detalle: { motivo: "manual" }
+        });
     });
 
     it("renueva una sesión válida cuando han pasado al menos sesenta segundos", async () => {
@@ -376,7 +452,7 @@ describe("sesiones persistentes individuales", () => {
 
         expect(updateMany).toHaveBeenCalledWith({
             where: { id: SESION_ID, usuarioId: USUARIO_ID, revocadaEn: null },
-            data: { revocadaEn: expect.any(Date), motivoRevocacion: null, claveCierre: null }
+            data: { revocadaEn: expect.any(Date), motivoRevocacion: "manual", claveCierre: null }
         });
     });
 
@@ -388,7 +464,7 @@ describe("sesiones persistentes individuales", () => {
 
         expect(updateMany).toHaveBeenCalledWith({
             where: { id: SESION_ID, revocadaEn: null },
-            data: { revocadaEn: expect.any(Date), motivoRevocacion: null, claveCierre: null }
+            data: { revocadaEn: expect.any(Date), motivoRevocacion: "manual", claveCierre: null }
         });
     });
 
@@ -400,7 +476,7 @@ describe("sesiones persistentes individuales", () => {
 
         expect(updateMany).toHaveBeenCalledWith({
             where: { id: SESION_ID, usuarioId: "", revocadaEn: null },
-            data: { revocadaEn: expect.any(Date), motivoRevocacion: null, claveCierre: null }
+            data: { revocadaEn: expect.any(Date), motivoRevocacion: "manual", claveCierre: null }
         });
     });
 });

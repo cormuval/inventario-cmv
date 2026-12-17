@@ -636,6 +636,7 @@ export async function editarUsuario(prevState: ActionState, formData: FormData):
             cambios.bodegaIds = { antes: bodegasPrevias, despues: bodegasNuevas };
         }
 
+        let sesionesRevocadasPorCorreo = 0;
         await prisma.$transaction(async (tx) => {
             await tx.usuario.update({
                 where: { id: parsed.id },
@@ -669,19 +670,30 @@ export async function editarUsuario(prevState: ActionState, formData: FormData):
             }
 
             if (cambioCorreo) {
-                await tx.sesionUsuario.updateMany({
+                const revocacion = await tx.sesionUsuario.updateMany({
                     where: {
                         usuarioId: parsed.id,
                         revocadaEn: null
                     },
                     data: {
                         revocadaEn: new Date(),
-                        motivoRevocacion: null,
+                        motivoRevocacion: "cambio_correo",
                         claveCierre: null
                     }
                 });
+                sesionesRevocadasPorCorreo = revocacion.count;
             }
         });
+
+        if (sesionesRevocadasPorCorreo > 0) {
+            await AuditLogger.log({
+                usuarioId: user.id,
+                accion: "revocar",
+                entidad: "SesionUsuario",
+                entidadId: parsed.id,
+                detalle: { motivo: "cambio_correo" }
+            });
+        }
 
         await AuditLogger.log({
             usuarioId: user.id,

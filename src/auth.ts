@@ -154,6 +154,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             token.bodegaId = funcionario.bodegaId;
 
             if (user && !token.sesionId) {
+                // La creación persistente también registra el único evento de inicio
+                // asociado a esta identidad, sin copiar datos del token al log.
                 const sesion = await crearSesionPersistente(funcionario.id);
                 token.sesionId = sesion.id;
                 token.sesionExpiraEnMs = sesion.expiraEn.getTime();
