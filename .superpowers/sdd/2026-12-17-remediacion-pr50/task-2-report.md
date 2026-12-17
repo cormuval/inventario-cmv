@@ -21,3 +21,29 @@
 - `git diff --check`: correcto.
 
 No se hizo push ni se respondió el PR.
+
+## Fix round 1
+
+### Hallazgos
+
+- CRITICAL: permitir cualquier POST Server Action con `next-action` dejaba expuesta `listarStock`, que consultaba Prisma sin exigir sesión.
+- IMPORTANT: el shell dejaba el contenido protegido fuera de `ControlInactividadSesion` y dependía de un efecto pasivo para ocultarlo, permitiendo un primer render protegido.
+
+### Solución
+
+- `listarStock` exige `requireSessionUser()` antes de consultar Prisma. Se añadió una regresión con JWT `cierrePendiente` que verifica el rechazo y que no se ejecuta `findMany`.
+- El shell entrega todo el contenido protegido como `children` de `ControlInactividadSesion`, cuyo gate renderiza `null` para esos children mientras `bloqueada` está activa. Se añadió una prueba de integración que simula el Control bloqueado y confirma que el shell no monta el contenido.
+
+### Verificación
+
+- RED autorización stock: `auth-inactividad.test.ts` falló porque `listarStock()` resolvía en vez de rechazar.
+- RED gate shell: `app-sidebar-shell-offline.test.tsx` falló porque el contenido aparecía fuera del Control bloqueado.
+- GREEN enfocado: 4 archivos, 59 pruebas verdes.
+- Suite completa: 108 archivos, 831 pruebas verdes.
+- `npx tsc --noEmit`: correcto.
+- `npm run build`: correcto.
+- `git diff --check`: correcto.
+
+### Hash
+
+- `ece3be3` — `Fix-1-autorizacion-stock-gate-shell`
