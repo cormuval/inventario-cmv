@@ -702,15 +702,15 @@ export async function editarUsuario(prevState: ActionState, formData: FormData):
                     }
                 }
             }
-        });
 
-        await AuditLogger.log({
-            usuarioId: user.id,
-            centroId: parsed.centroId,
-            accion: "actualizar",
-            entidad: "Usuario",
-            entidadId: parsed.id,
-            detalle: { cambios: cambios as unknown as Prisma.InputJsonObject }
+            await AuditLogger.logWithClient(tx, {
+                usuarioId: user.id,
+                centroId: parsed.centroId,
+                accion: "actualizar",
+                entidad: "Usuario",
+                entidadId: parsed.id,
+                detalle: { cambios: cambios as unknown as Prisma.InputJsonObject }
+            });
         });
 
         revalidatePath("/mantenedores");

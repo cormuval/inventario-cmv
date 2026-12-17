@@ -285,6 +285,82 @@ describe("sesiones persistentes individuales", () => {
         expect(AuditLogger.log).not.toHaveBeenCalled();
     });
 
+    it("audita una sola vez cada inicio persistido en llamadas concurrentes", async () => {
+        let secuencia = 0;
+        const inicios: string[] = [];
+        vi.mocked(AuditLogger.logWithClient).mockImplementation(async (_cliente, input) => {
+            if (input.accion === "iniciar" && input.entidadId) {
+                inicios.push(input.entidadId);
+            }
+        });
+        vi.mocked(prisma.$transaction).mockImplementation(
+            (async (callback: (cliente: unknown) => Promise<unknown>) => {
+                const id = `sesion-concurrente-${++secuencia}`;
+                const cliente = {
+                    sesionUsuario: {
+                        create: vi.fn().mockResolvedValue(crearSesionMock({ id }))
+                    }
+                };
+                return callback(cliente);
+            }) as never
+        );
+
+        const resultados = await Promise.all([
+            crearSesionPersistente(USUARIO_ID, AHORA),
+            crearSesionPersistente(USUARIO_ID, AHORA)
+        ]);
+
+        expect(resultados.map(({ id }) => id)).toEqual([
+            "sesion-concurrente-1",
+            "sesion-concurrente-2"
+        ]);
+        expect(inicios).toEqual([
+            "sesion-concurrente-1",
+            "sesion-concurrente-2"
+        ]);
+        expect(new Set(inicios).size).toBe(inicios.length);
+    });
+
+    it("con un retry de la transacción conserva un solo inicio comprometido", async () => {
+        let intento = 0;
+        let auditoriasDelIntento: string[] = [];
+        let auditoriasComprometidas: string[] = [];
+        const create = vi.fn().mockResolvedValue(crearSesionMock({ id: "sesion-reintentada" }));
+        vi.mocked(AuditLogger.logWithClient).mockImplementation(async (_cliente, input) => {
+            if (input.accion === "iniciar" && input.entidadId) {
+                auditoriasDelIntento.push(input.entidadId);
+            }
+        });
+        vi.mocked(prisma.$transaction).mockImplementation(
+            (async (callback: (cliente: unknown) => Promise<unknown>) => {
+                const cliente = { sesionUsuario: { create } };
+                intento += 1;
+                auditoriasDelIntento = [];
+                const resultado = await callback(cliente);
+
+                if (intento === 1) {
+                    // El primer intento se revierte junto con su log; Prisma reejecuta el callback.
+                    auditoriasDelIntento = [];
+                    intento += 1;
+                    auditoriasDelIntento = [];
+                    const reintento = await callback(cliente);
+                    auditoriasComprometidas = [...auditoriasDelIntento];
+                    return reintento;
+                }
+
+                auditoriasComprometidas = [...auditoriasDelIntento];
+                return resultado;
+            }) as never
+        );
+
+        await expect(crearSesionPersistente(USUARIO_ID, AHORA)).resolves.toMatchObject({
+            id: "sesion-reintentada"
+        });
+
+        expect(create).toHaveBeenCalledTimes(2);
+        expect(auditoriasComprometidas).toEqual(["sesion-reintentada"]);
+    });
+
     it("con dos revocaciones simultáneas solo el ganador escribe auditoría en su transacción", async () => {
         let ganada = false;
         const logWithClient = vi.mocked(AuditLogger.logWithClient);

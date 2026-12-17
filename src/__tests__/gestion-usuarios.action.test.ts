@@ -24,7 +24,9 @@ vi.mock("@/shared/lib/auth", async (importOriginal) => {
     };
 });
 
-vi.mock("@/shared/lib/logger", () => ({ AuditLogger: { log: vi.fn() } }));
+vi.mock("@/shared/lib/logger", () => ({
+    AuditLogger: { log: vi.fn(), logWithClient: vi.fn() }
+}));
 
 vi.mock("@/shared/lib/prisma", () => ({
     prisma: {
@@ -354,7 +356,7 @@ describe("Gestión de Usuarios - Server Actions", () => {
     });
 
     describe("Auditoría Estructurada (JSON Object)", () => {
-        it("registra AuditLogger.log con cambios.rolId al editar el rol", async () => {
+        it("registra auditoría transaccional con cambios.rolId al editar el rol", async () => {
             const { AuditLogger } = await import("@/shared/lib/logger");
 
             vi.mocked(prisma.usuario.findUnique).mockResolvedValue({
@@ -382,7 +384,8 @@ describe("Gestión de Usuarios - Server Actions", () => {
 
             await editarUsuario(initialActionState, formData);
 
-            expect(AuditLogger.log).toHaveBeenCalledWith(
+            expect(AuditLogger.logWithClient).toHaveBeenCalledWith(
+                expect.anything(),
                 expect.objectContaining({
                     accion: "actualizar",
                     entidad: "Usuario",

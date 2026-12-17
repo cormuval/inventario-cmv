@@ -181,6 +181,10 @@ transacción completa (incluido el cambio de correo) se revierte. Un JWT que con
 correo anterior no obtiene contexto aunque el funcionario siga activo hasta que vuelva a
 autenticarse con el correo vigente.
 
+La edición administrativa produce además un único evento general `actualizar` para
+`Usuario`, dentro de esa misma transacción; no se registra fuera de ella ni se duplica por
+cada sesión revocada.
+
 Cada fila `SesionUsuario` produce un único evento de auditoría `iniciar` al crearse, dentro
 de la misma transacción que la creación. La primera transición efectiva de activa a revocada
 produce un único evento `revocar` dentro de la misma transacción; la

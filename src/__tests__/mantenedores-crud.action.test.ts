@@ -1205,6 +1205,83 @@ describe("Mantenedores CRUD - Server Actions", () => {
                 entidadId: "sesion-b",
                 detalle: { motivo: "cambio_correo" }
             });
+            expect(AuditLogger.logWithClient).toHaveBeenNthCalledWith(3, clienteTransaccional, {
+                usuarioId: "admin-1",
+                centroId: "centro-1",
+                accion: "actualizar",
+                entidad: "Usuario",
+                entidadId: "usuario-2",
+                detalle: expect.objectContaining({ cambios: expect.any(Object) })
+            });
+            expect(AuditLogger.log).not.toHaveBeenCalled();
+        });
+
+        it("revierte usuario, encargos, sesiones y auditorías si falla el log general", async () => {
+            const estado = {
+                email: "anterior@cmvalparaiso.cl",
+                encargos: 1,
+                sesionesRevocadas: 0,
+                logs: 0
+            };
+            const estadoInicial = { ...estado };
+            const clienteTransaccional = {
+                usuario: {
+                    update: vi.fn(async (argumentos: { data: { email: string } }) => {
+                        estado.email = argumentos.data.email;
+                        return { id: "usuario-2" };
+                    })
+                },
+                encargadosBodega: {
+                    deleteMany: vi.fn(async () => {
+                        estado.encargos = 0;
+                        return { count: 1 };
+                    }),
+                    createMany: vi.fn()
+                },
+                sesionUsuario: {
+                    findMany: vi.fn(async () => [{ id: "sesion-a" }]),
+                    updateMany: vi.fn(async () => {
+                        estado.sesionesRevocadas += 1;
+                        return { count: 1 };
+                    })
+                }
+            };
+            const logWithClient = vi.mocked(AuditLogger.logWithClient);
+            logWithClient.mockImplementationOnce(async (_cliente, input) => {
+                if (input.entidad === "SesionUsuario") {
+                    estado.logs += 1;
+                    return;
+                }
+                throw new Error("se esperaba primero el log de sesión");
+            }).mockRejectedValueOnce(new Error("falló el log general"));
+            vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback) => {
+                try {
+                    return await callback(clienteTransaccional as never);
+                } catch (error) {
+                    Object.assign(estado, estadoInicial);
+                    throw error;
+                }
+            });
+            vi.mocked(prisma.usuario.findUnique).mockResolvedValue({
+                id: "usuario-2",
+                nombre: "Usuario",
+                apPaterno: "Prueba",
+                apMaterno: null,
+                rolId: "R07",
+                centroId: "centro-1",
+                bodegaId: null,
+                telefono: null,
+                email: estado.email,
+                estado: true,
+                encargos: [{ bodegaId: "bodega-1" }]
+            } as never);
+
+            const resultado = await editarUsuario(initialActionState, formularioUsuario("NUEVO@CMVALPARAISO.CL"));
+
+            expect(resultado).toEqual({ ok: false, message: "falló el log general" });
+            expect(estado).toEqual(estadoInicial);
+            expect(logWithClient).toHaveBeenCalledTimes(2);
+            expect(AuditLogger.log).not.toHaveBeenCalled();
         });
 
         it("no revoca sesiones al editar campos distintos del correo", async () => {
