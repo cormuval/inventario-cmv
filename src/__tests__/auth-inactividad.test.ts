@@ -12,7 +12,8 @@ const { authMock, nextAuthOptions, persistentMocks, prismaMock } = vi.hoisted(()
     },
     prismaMock: {
         usuario: { findUnique: vi.fn() },
-        sesionUsuario: { findUnique: vi.fn() }
+        sesionUsuario: { findUnique: vi.fn() },
+        stock: { findMany: vi.fn() }
     }
 }));
 
@@ -37,6 +38,7 @@ import {
     obtenerMotivoCierreSesion,
     requireSessionUser
 } from "@/shared/lib/auth";
+import { listarStock } from "@/modules/stock/actions/stock.action";
 import { DURACION_SESION_SEGUNDOS } from "@/config/auth";
 import { authConfig } from "@/auth.config";
 
@@ -344,6 +346,19 @@ describe("integración de inactividad con Auth.js", () => {
 
         await expect(obtenerContextoSesion()).resolves.toBeNull();
         expect(persistentMocks.validarYRenovarSesion).not.toHaveBeenCalled();
+    });
+
+    it("rechaza listarStock con identidad limitada antes de consultar Prisma", async () => {
+        authMock.mockResolvedValue({
+            user: { id: usuarioActivo.id, email: usuarioActivo.email },
+            sesionId: sesionPersistente.id,
+            cierrePendiente: true
+        });
+
+        await expect(listarStock()).rejects.toThrow(
+            "Sesion no valida. Vuelve a iniciar sesion con tu cuenta institucional."
+        );
+        expect(prismaMock.stock.findMany).not.toHaveBeenCalled();
     });
 
     it.each([

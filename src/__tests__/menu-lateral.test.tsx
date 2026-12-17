@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 
 // components
 import { AppSidebarShell } from "@/shared/components/layout/app-sidebar-shell";
@@ -15,7 +16,7 @@ vi.mock("@/modules/auth/actions/auth.action", () => ({
     cerrarSesion: vi.fn()
 }));
 vi.mock("@/modules/auth/components/control-inactividad-sesion", () => ({
-    ControlInactividadSesion: () => null
+    ControlInactividadSesion: ({ children }: { children?: ReactNode }) => <>{children}</>
 }));
 vi.mock("@/modules/auth/utils/sincronizacion", () => ({
     solicitarCierreSesionManual: vi.fn().mockResolvedValue(undefined)

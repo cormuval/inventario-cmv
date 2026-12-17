@@ -42,7 +42,6 @@ export function AppSidebarShell({ children, profile, notificaciones, estadoActiv
     const pathname = usePathname();
     const [collapsed, setCollapsed] = useState(false);
     const [mounted, setMounted] = useState(false);
-    const [contenidoBloqueado, setContenidoBloqueado] = useState(false);
 
     const menu = useMemo(() => construirMenu(profile.rolId), [profile.rolId]);
     const enlacesMoviles = useMemo(() => aplanarMenu(menu).slice(1, 5), [menu]);
@@ -63,13 +62,8 @@ export function AppSidebarShell({ children, profile, notificaciones, estadoActiv
     const isCollapsed = mounted && collapsed;
 
     return (
-        <>
-            <ControlInactividadSesion
-                estadoInicial={estadoActividad}
-                onBloqueadaChange={setContenidoBloqueado}
-            />
-            {!contenidoBloqueado && (
-                <div className="min-h-screen bg-gradient-to-br from-background via-background to-accent/40 text-foreground">
+        <ControlInactividadSesion estadoInicial={estadoActividad}>
+            <div className="min-h-screen bg-gradient-to-br from-background via-background to-accent/40 text-foreground">
             <aside
                 className={cn(
                     "fixed inset-y-0 left-0 hidden border-r bg-card/95 shadow-sm backdrop-blur lg:flex lg:flex-col",
@@ -172,9 +166,8 @@ export function AppSidebarShell({ children, profile, notificaciones, estadoActiv
                 </header>
                 <main className="mx-auto max-w-7xl px-4 py-6 lg:px-8">{children}</main>
             </div>
-                </div>
-            )}
-        </>
+            </div>
+        </ControlInactividadSesion>
     );
 }
 
