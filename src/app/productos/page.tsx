@@ -4,7 +4,8 @@ import type * as React from "react";
 import { listarLineasProductos, listarProductosPaginados } from "@/modules/productos/actions/productos.action";
 
 // lib
-import { puedeAdministrar, requireSessionUser } from "@/shared/lib/auth";
+import { puedeAdministrar } from "@/shared/lib/auth";
+import { requireRouteSessionUser } from "@/shared/lib/ruta-protegida";
 
 // components
 import { ProductoForm } from "@/modules/productos/components/producto-form";
@@ -26,11 +27,9 @@ interface ProductosPageProps {
 }
 
 export default async function ProductosPage({ searchParams }: ProductosPageProps): Promise<React.ReactElement> {
+    const sessionUser = await requireRouteSessionUser();
     const params = await searchParams;
-    const [lineas, sessionUser] = await Promise.all([
-        listarLineasProductos(),
-        requireSessionUser()
-    ]);
+    const lineas = await listarLineasProductos();
     const filtros = leerFiltrosProductos(params, lineas);
     const resultado = await listarProductosPaginados(filtros);
     const puedeCrear = puedeAdministrar(sessionUser.rol);

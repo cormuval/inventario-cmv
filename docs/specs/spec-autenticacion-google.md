@@ -61,6 +61,9 @@ src/
     actions/auth.action.ts                iniciarSesionGoogle / cerrarSesion
     components/boton-google.tsx           boton de login (client)
     components/boton-cerrar-sesion.tsx    boton de logout (client)
+    components/control-inactividad-sesion.tsx  aviso y cierre por inactividad
+    hooks/use-inactividad-sesion.ts        temporizadores y sincronizacion de pestañas
+    lib/sesion-persistente.ts              validacion y renovacion en servidor
     utils/dominio.ts                      normalizarEmail / obtenerDominio / esCorreoInstitucional
     utils/mensajes.ts                     traduccion de codigos de error a texto
   shared/lib/auth.ts                      obtenerSessionUser / requireSessionUser / permisos por rol
@@ -72,7 +75,9 @@ mientras que las validaciones contra la base viven en `auth.ts`.
 
 **Estrategia de sesion: JWT.** No se usa el adapter de Prisma, de modo que el esquema
 existente no requiere las tablas `Account`, `Session` ni `VerificationToken`.
-Duracion maxima: 8 horas (`DURACION_SESION_SEGUNDOS`).
+Duracion maxima absoluta: 8 horas (`DURACION_SESION_SEGUNDOS`). Ademas, cada inicio de
+sesion tiene un registro persistente `SesionUsuario` que controla la inactividad y permite
+revocar una sesion concreta sin afectar otros inicios de sesion del mismo funcionario.
 
 ## 5. Flujo de inicio de sesion
 
@@ -81,10 +86,12 @@ Duracion maxima: 8 horas (`DURACION_SESION_SEGUNDOS`).
 3. Google autentica y responde en `/api/auth/callback/google`.
 4. Callback `signIn`: aplica RN-1 a RN-5. Si falla, retorna la URL
    `/auth/login?error=<motivo>` y la pagina muestra el mensaje correspondiente.
-5. Callback `jwt`: carga desde `Usuario` los datos del funcionario y los guarda en el token
-   (`idUser`, `nombre`, `apPaterno`, `rol`, `centroId`, `bodegaId`).
-6. Callback `session`: expone esos datos en `session.user`.
-7. Redireccion a `/`.
+5. Callback `jwt`: carga desde `Usuario` los datos del funcionario y crea una fila
+   `SesionUsuario` solo en el inicio de sesion inicial. Guarda su identificador junto con
+   (`idUser`, `nombre`, `apPaterno`, `rol`, `centroId`, `bodegaId`) en el token.
+6. Callback `session`: expone esos datos y `sesionId` en la sesion.
+7. Redireccion a `/`. Las sesiones creadas por otros logins del mismo usuario permanecen
+   independientes.
 
 ## 6. Contrato de sesion
 
@@ -102,14 +109,94 @@ interface SessionUser {
 }
 ```
 
-Ambas funciones **revalidan contra la base de datos** en cada llamada. Esto tiene un costo
-de una consulta indexada por request, a cambio de que una baja o un cambio de rol tenga
-efecto inmediato, sin esperar a que expire el token de 8 horas.
+Ambas funciones **revalidan contra la base de datos** en cada llamada. Esto tiene el costo
+de una o mas consultas indexadas por request (usuario y sesion) y, cuando corresponde, una
+escritura de renovacion limitada a una vez por minuto, a cambio de que una baja, un cambio
+de rol o la expiracion de la sesion tengan efecto inmediato, sin esperar a que expire el
+token de 8 horas.
 
-Los Server Actions existentes no cambiaron su codigo: siguen usando `requireSessionUser()`
+Ademas de validar el usuario, el servidor exige un `sesionId` persistente, comprueba que la
+fila pertenezca al usuario, no este revocada y que siga dentro de sus dos vencimientos:
+
+- Inactividad: 30 minutos exactos desde la ultima actividad significativa confirmada.
+- Duracion maxima: 8 horas desde el inicio de sesion, sin posibilidad de extension.
+
+La comprobacion central se aplica obligatoriamente en el servidor antes de autorizar cada
+Server Action o consulta protegida. Una sesion vencida, revocada, inexistente o asociada a
+otro usuario devuelve una sesion no valida; `requireSessionUser()` conserva su error de
+sesion no valida. Los tokens antiguos emitidos sin `sesionId` se rechazan y requieren
+iniciar sesion nuevamente.
+
+El canal de cierre es una excepcion limitada: un token con `cierrePendiente` solo puede
+completar acciones de cierre de su propia sesión —el cierre automático por inactividad o
+duración máxima, su limpieza o reintento al recuperar conectividad y el cierre manual
+coordinado— después de comprobar usuario, `sesionId` y motivo en el servidor. Nunca
+habilita ninguna consulta ni mutación de negocio. Un mensaje, solicitud o cookie con un
+`sesionId` distinto se considera obsoleto y no puede revocar ni limpiar la sesión vigente.
+
+La renovacion persistente se limita a una escritura por minuto. Las peticiones automaticas
+futuras pueden validar sin renovar para no mantener una sesion artificialmente activa.
+
+Los Server Actions existentes siguen usando `requireSessionUser()`
 y los helpers `puedeAdministrar` / `puedeOperarEntrada` / `puedeOperarSalida`.
 
-## 7. Datos iniciales
+## 7. Cierre por inactividad y experiencia de sesion
+
+Cada inicio de sesion mantiene su propio estado persistente. Las pestañas que comparten la
+misma cookie representan esa misma sesion y sincronizan renovaciones y cierres mediante
+`BroadcastChannel`, con respaldo en eventos `storage`; nunca se guardan datos de formularios
+ni otra informacion sensible en almacenamiento local.
+
+Se considera actividad significativa:
+
+- clics;
+- pulsaciones de teclado;
+- navegacion o cambio de ruta;
+- peticiones protegidas al servidor, incluida la renovacion confirmada.
+
+El movimiento del mouse y el desplazamiento (`scroll`) aislados no renuevan la sesion. La
+interfaz calcula el vencimiento efectivo como el menor entre el limite de inactividad y el
+maximo absoluto de 8 horas, usando los tiempos entregados por el servidor.
+
+Cuando faltan 5 minutos se muestra un dialogo accesible con la opcion `Seguir conectado`.
+Cuando falta 1 minuto, el dialogo pasa a estado urgente y muestra una cuenta regresiva. La
+opcion `Seguir conectado` solo puede adoptar un nuevo plazo confirmado por el servidor; no
+puede extender el maximo absoluto de 8 horas. Al alcanzar exactamente cualquiera de los
+limites, la sesion se cierra y las operaciones posteriores son rechazadas por el servidor.
+
+El login distingue los dos motivos de cierre:
+
+- Inactividad: `Tu sesión se cerró por inactividad. Vuelve a iniciar sesión para continuar.`
+- Duracion maxima: `Tu sesión alcanzó su duración máxima. Vuelve a iniciar sesión para continuar.`
+
+El cierre por inactividad no conserva formularios sin guardar. Un fallo de red no extiende el
+plazo local ni permite continuar operando después del vencimiento confirmado. Si el plazo
+vence sin red, la interfaz retira y desmonta el contenido protegido, conserva únicamente el
+estado mínimo para reintentar el cierre y lo completa al recibir `online`; mientras tanto no
+se muestran ni se habilitan operaciones de negocio.
+
+Cambiar administrativamente el correo de un funcionario revoca, dentro de la misma
+transacción, todas sus sesiones activas con motivo `cambio_correo`. Cada sesión se actualiza
+por su propio `sesionId` y produce su propio evento de auditoría; si una auditoría falla, la
+transacción completa (incluido el cambio de correo) se revierte. Un JWT que conserve el
+correo anterior no obtiene contexto aunque el funcionario siga activo hasta que vuelva a
+autenticarse con el correo vigente.
+
+La edición administrativa produce además un único evento general `actualizar` para
+`Usuario`, dentro de esa misma transacción; no se registra fuera de ella ni se duplica por
+cada sesión revocada.
+
+Cada fila `SesionUsuario` produce un único evento de auditoría `iniciar` al crearse, dentro
+de la misma transacción que la creación. La primera transición efectiva de activa a revocada
+produce un único evento `revocar` dentro de la misma transacción; la
+guarda atómica `revocadaEn = null` hace que reintentos, carreras y cierres obsoletos no
+dupliquen el evento. El evento identifica solo `SesionUsuario` y su ID, el usuario y, para
+el cierre, el motivo (`manual`, `inactividad`, `duracion_maxima` o `cambio_correo`). No se
+registran correo, token, cookie, clave idempotente ni otros secretos en eventos de
+`SesionUsuario`. Esta prohibición es específica de esos eventos y no altera la auditoría
+general preexistente de `Usuario`, salvo los cambios administrativos ya descritos.
+
+## 8. Datos iniciales
 
 `prisma/seed.ts` deja habilitados con rol `R01` (Administrador, todos los privilegios) a los correos definidos en la variable `SEED_ADMINISTRADORES` (formato `correo|Nombre|Apellido`, separados por `;`). Los correos reales no se versionan.
 
@@ -118,10 +205,10 @@ El upsert usa `email` como clave, por lo que re-ejecutar la siembra es idempoten
 Se mantiene el registro `admin@cmv.local` porque otros datos sembrados lo referencian por FK,
 pero ya no puede iniciar sesion: su dominio no es el institucional (RN-3).
 
-El proyecto trabaja con `prisma db push` (no hay carpeta `migrations/`), asi que la
-habilitacion de usuarios se hace por seed y no por migracion.
+Los cambios del esquema se versionan con migraciones de Prisma. La habilitacion de usuarios
+se hace por seed y no por migracion.
 
-## 8. Variables de entorno
+## 9. Variables de entorno
 
 | Variable | Descripcion |
 | --- | --- |
@@ -134,7 +221,7 @@ habilitacion de usuarios se hace por seed y no por migracion.
 
 `DEMO_USER_EMAIL` quedo obsoleta y fue eliminada de `.env.example`.
 
-## 9. Configuracion en Google Cloud
+## 10. Configuracion en Google Cloud
 
 1. Crear/seleccionar el proyecto en Google Cloud Console.
 2. **APIs & Services > OAuth consent screen**: tipo *Internal* (recomendado, restringe el
@@ -145,9 +232,10 @@ habilitacion de usuarios se hace por seed y no por migracion.
    Para produccion, agregar `https://<dominio>/api/auth/callback/google`.
 6. Copiar Client ID y Client Secret al `.env`.
 
-## 10. Verificacion
+## 11. Verificacion
 
-Automatizado — `npm test` (16 tests, `src/__tests__/auth-dominio.test.ts` cubre RN-3):
+Verificacion historica (2026-08-10) — `npm test` (16 tests, `src/__tests__/auth-dominio.test.ts`
+cubre RN-3):
 
 - acepta los dos correos institucionales habilitados;
 - acepta mayusculas y espacios alrededor;
@@ -174,7 +262,8 @@ Con credenciales reales cargadas en `.env` (2026-08-10):
 | CP-7 | Cerrar sesion | Vuelve a `/auth/login`; `/stock` ya no es accesible | OK (manual) |
 | CP-8 | Ir a `/auth/login` con sesion activa | Redirige a `/` | OK (manual) |
 
-Estado del entorno: `npx tsc --noEmit` sin errores, `npm run build` correcto, `npm test` 16/16.
+Estado del entorno historico (2026-08-10): `npx tsc --noEmit` sin errores, `npm run build`
+correcto, `npm test` 16/16.
 CP-2 a CP-8 fueron ejecutados manualmente en el navegador por Renzo Vergara el 2026-08-10,
 con MySQL local sembrado y credenciales reales de Google Cloud.
 
@@ -182,17 +271,22 @@ CP-6 quedo sin ejecutar: requiere desactivar un funcionario (`Estado = false`) d
 prueba y no se hizo. La ruta esta cubierta por codigo en dos puntos (`signIn` en `src/auth.ts`
 y `obtenerSessionUser` en `src/shared/lib/auth.ts`), pero no por una prueba end-to-end.
 
-## 11. Decisiones y riesgos
+Verificacion integral actualizada (2026-12-16): `npm.cmd test` aprobo 96 archivos y 728
+pruebas; las seis pruebas enfocadas de inactividad aprobaron 61/61. `npx.cmd tsc --noEmit`
+y `npm.cmd run build` finalizaron sin errores. `npm.cmd run lint` permanece bloqueado por la
+ausencia preexistente de configuracion ESLint migrada; no se modifico esa configuracion.
+
+## 12. Decisiones y riesgos
 
 - **JWT en vez de adapter Prisma**: evita agregar tablas de Auth.js al esquema heredado.
-  Consecuencia: la revocacion inmediata depende de la revalidacion descrita en la seccion 6.
+  Consecuencia: la revocacion inmediata depende de la revalidacion descrita en la seccion 6 y
+  del registro independiente `SesionUsuario`.
 - **Sin bypass de desarrollo**: se descarto una variable tipo `AUTH_DEV_BYPASS` para no dejar
   un camino que omita la autenticacion. Sin credenciales de Google, la app no permite ingresar.
 - **`npm run lint` no esta configurado** en el repositorio (no existe archivo de configuracion
   de ESLint y el comando abre un asistente interactivo). Es una condicion previa a este cambio.
 
-## 12. Trabajo futuro
+## 13. Trabajo futuro
 
 - ABM de funcionarios desde `/mantenedores` para no depender del seed.
-- Registrar los inicios y cierres de sesion con `AuditLogger`.
 - Definir las variables `AUTH_*` del entorno productivo y su redirect URI.

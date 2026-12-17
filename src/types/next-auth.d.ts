@@ -13,6 +13,10 @@ export interface FuncionarioSesion {
 declare module "next-auth" {
     interface Session {
         user: FuncionarioSesion & DefaultSession["user"];
+        /** Identificador interno de la sesión persistente del servidor. */
+        sesionId?: string;
+        /** Identidad limitada únicamente para confirmar un cierre pendiente. */
+        cierrePendiente?: boolean;
     }
 }
 
@@ -26,5 +30,8 @@ declare module "@auth/core/jwt" {
         rol?: string;
         centroId?: string;
         bodegaId?: string | null;
+        sesionId?: string;
+        sesionExpiraEnMs?: number;
+        cierrePendiente?: boolean;
     }
 }

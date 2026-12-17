@@ -12,6 +12,9 @@ vi.mock("@/modules/orden-salida/actions/salidas-producto.action", () => ({
     consultarSalidasProducto: vi.fn(),
     buscarProductosAction: vi.fn()
 }));
+vi.mock("@/shared/lib/ruta-protegida", () => ({
+    requireRouteSessionUser: vi.fn().mockResolvedValue({})
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/shared/components/layout/app-layout", () => ({
     AppLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div>

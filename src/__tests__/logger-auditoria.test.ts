@@ -30,4 +30,29 @@ describe("AuditLogger con Timestamp", () => {
             }
         });
     });
+
+    it("escribe mediante el cliente transaccional recibido", async () => {
+        const create = vi.fn().mockResolvedValue({ id: "log-tx" });
+        const clienteTransaccional = { log: { create } };
+
+        await AuditLogger.logWithClient(clienteTransaccional, {
+            usuarioId: "user-1",
+            accion: "revocar",
+            entidad: "SesionUsuario",
+            entidadId: "sesion-1",
+            detalle: { motivo: "manual" }
+        });
+
+        expect(create).toHaveBeenCalledWith({
+            data: {
+                usuarioId: "user-1",
+                centroId: undefined,
+                bodegaId: undefined,
+                accion: "revocar",
+                entidad: "SesionUsuario",
+                entidadId: "sesion-1",
+                detalle: { motivo: "manual" }
+            }
+        });
+    });
 });

@@ -11,7 +11,12 @@ export function BotonCerrarSesion(): React.ReactElement {
     const { pending } = useFormStatus();
 
     return (
-        <Button type="submit" variant="outline" size="sm" disabled={pending}>
+        <Button
+            type="submit"
+            variant="outline"
+            size="sm"
+            disabled={pending}
+        >
             <LogOut className="h-4 w-4" />
             {pending ? "Saliendo..." : "Cerrar sesion"}
         </Button>

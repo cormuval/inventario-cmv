@@ -11,6 +11,7 @@ import { PedidosTabla } from "@/modules/pedidos/components/pedidos-tabla";
 import { Paginacion } from "@/shared/components/inventario/paginacion";
 import { AppLayout } from "@/shared/components/layout/app-layout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/components/ui/card";
+import { requireRouteSessionUser } from "@/shared/lib/ruta-protegida";
 
 // utils
 import { leerPagina, obtenerParametro, type ParametrosUrl } from "@/shared/utils/filtros-registros";
@@ -22,6 +23,7 @@ interface PedidosPageProps {
 }
 
 export default async function PedidosPage({ searchParams }: PedidosPageProps): Promise<React.ReactElement> {
+    await requireRouteSessionUser();
     const params = await searchParams;
     const centroId = obtenerParametro(params, "centroId");
     const tipo = obtenerParametro(params, "tipo");

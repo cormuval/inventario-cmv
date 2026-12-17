@@ -10,6 +10,7 @@ import { AppLayout } from "@/shared/components/layout/app-layout";
 // lib
 import { obtenerAlcanceInventario } from "@/shared/lib/inventario-alcance";
 import { prisma } from "@/shared/lib/prisma";
+import { requireRouteSessionUser } from "@/shared/lib/ruta-protegida";
 
 // utils
 import { formatDate, formatNumber } from "@/shared/utils/format";
@@ -34,6 +35,7 @@ interface HomePageProps {
 }
 
 export default async function HomePage({ searchParams }: HomePageProps): Promise<React.ReactElement> {
+    await requireRouteSessionUser();
     const params = await searchParams;
     const alcance = await obtenerAlcanceInventario({
         centroId: obtenerParam(params, "centroId"),

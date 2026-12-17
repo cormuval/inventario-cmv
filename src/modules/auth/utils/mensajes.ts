@@ -1,5 +1,19 @@
 // config
-import { MENSAJE_RECHAZO, type MotivoRechazo } from "@/config/auth";
+import {
+    CODIGO_CIERRE_SESION,
+    MENSAJE_RECHAZO,
+    type MotivoRechazo
+} from "@/config/auth";
+
+/** Mensajes mostrados después de cerrar una sesión por vencimiento. */
+const MENSAJE_CIERRE_SESION: Record<string, string> = {
+    [CODIGO_CIERRE_SESION.INACTIVIDAD]:
+        "Tu sesión se cerró por inactividad. Vuelve a iniciar sesión para continuar.",
+    [CODIGO_CIERRE_SESION.DURACION_MAXIMA]:
+        "Tu sesión alcanzó su duración máxima. Vuelve a iniciar sesión para continuar.",
+    [CODIGO_CIERRE_SESION.INVALIDA]:
+        "Tu sesión ya no es válida. Vuelve a iniciar sesión para continuar."
+};
 
 /** Errores propios de NextAuth que pueden llegar como query param al login. */
 const MENSAJE_NEXTAUTH: Record<string, string> = {
@@ -21,6 +35,12 @@ export function mensajeDeError(codigo: string | undefined): string | null {
 
     if (propio) {
         return propio;
+    }
+
+    const cierre = MENSAJE_CIERRE_SESION[codigo];
+
+    if (cierre) {
+        return cierre;
     }
 
     return MENSAJE_NEXTAUTH[codigo] ?? "No fue posible iniciar sesion. Intenta nuevamente.";

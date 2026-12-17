@@ -1,19 +1,13 @@
 import { redirect } from "next/navigation";
 
-// config
-import { RUTA_LOGIN } from "@/config/auth";
-
 // lib
-import { obtenerSessionUser, puedeOperarEntrada } from "@/shared/lib/auth";
+import { puedeOperarEntrada } from "@/shared/lib/auth";
+import { requireRouteSessionUser } from "@/shared/lib/ruta-protegida";
 
 export const dynamic = "force-dynamic";
 
 export default async function OrdenEntradaPage(): Promise<never> {
-    const usuario = await obtenerSessionUser();
-
-    if (!usuario) {
-        redirect(RUTA_LOGIN);
-    }
+    const usuario = await requireRouteSessionUser();
 
     redirect(puedeOperarEntrada(usuario.rol) ? "/entradas/nueva" : "/entradas/registros");
 }

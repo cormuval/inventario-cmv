@@ -14,10 +14,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/shared/components/ui
 // lib
 import { puedeOperarEntrada } from "@/shared/lib/auth";
 import { obtenerAlcanceInventario } from "@/shared/lib/inventario-alcance";
+import { requireRouteSessionUser } from "@/shared/lib/ruta-protegida";
 
 export const dynamic = "force-dynamic";
 
 export default async function NuevaEntradaPage(): Promise<React.ReactElement> {
+    await requireRouteSessionUser();
     const alcance = await obtenerAlcanceInventario();
     const puedeRegistrar = puedeOperarEntrada(alcance.usuario.rol);
     const productos = puedeRegistrar ? await listarProductosActivos() : [];

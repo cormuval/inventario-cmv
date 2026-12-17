@@ -32,6 +32,7 @@ import {
     actualizarBodegaTransaccional,
     cambiarEstadoBodegaTransaccional
 } from "@/modules/mantenedores/utils/bodega-transaccional";
+import { normalizarEmail } from "@/modules/auth/utils/dominio";
 import {
     cambiarCentroTransaccional,
     crearBodegaTransaccional
@@ -609,7 +610,8 @@ export async function editarUsuario(prevState: ActionState, formData: FormData):
         if ((previo.apMaterno ?? null) !== (parsed.apMaterno ?? null)) {
             cambios.apMaterno = { antes: previo.apMaterno, despues: parsed.apMaterno ?? null };
         }
-        if (previo.email !== parsed.email) {
+        const cambioCorreo = normalizarEmail(previo.email) !== normalizarEmail(parsed.email);
+        if (cambioCorreo) {
             cambios.email = { antes: previo.email, despues: parsed.email };
         }
         if ((previo.telefono ?? null) !== (parsed.telefono ?? null)) {
@@ -665,15 +667,50 @@ export async function editarUsuario(prevState: ActionState, formData: FormData):
                     }))
                 });
             }
-        });
 
-        await AuditLogger.log({
-            usuarioId: user.id,
-            centroId: parsed.centroId,
-            accion: "actualizar",
-            entidad: "Usuario",
-            entidadId: parsed.id,
-            detalle: { cambios: cambios as unknown as Prisma.InputJsonObject }
+            if (cambioCorreo) {
+                const sesionesActivas = await tx.sesionUsuario.findMany({
+                    where: {
+                        usuarioId: parsed.id,
+                        revocadaEn: null
+                    },
+                    select: { id: true }
+                });
+
+                for (const sesion of sesionesActivas) {
+                    const revocacion = await tx.sesionUsuario.updateMany({
+                        where: {
+                            id: sesion.id,
+                            usuarioId: parsed.id,
+                            revocadaEn: null
+                        },
+                        data: {
+                            revocadaEn: new Date(),
+                            motivoRevocacion: "cambio_correo",
+                            claveCierre: null
+                        }
+                    });
+
+                    if (revocacion.count > 0) {
+                        await AuditLogger.logWithClient(tx, {
+                            usuarioId: user.id,
+                            accion: "revocar",
+                            entidad: "SesionUsuario",
+                            entidadId: sesion.id,
+                            detalle: { motivo: "cambio_correo" }
+                        });
+                    }
+                }
+            }
+
+            await AuditLogger.logWithClient(tx, {
+                usuarioId: user.id,
+                centroId: parsed.centroId,
+                accion: "actualizar",
+                entidad: "Usuario",
+                entidadId: parsed.id,
+                detalle: { cambios: cambios as unknown as Prisma.InputJsonObject }
+            });
         });
 
         revalidatePath("/mantenedores");

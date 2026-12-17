@@ -12,9 +12,22 @@ export interface AuditInput {
     detalle?: Prisma.InputJsonValue;
 }
 
+interface AuditClient {
+    log: {
+        create(args: { data: Prisma.LogCreateArgs["data"] }): Promise<unknown>;
+    };
+}
+
 export class AuditLogger {
     static async log(input: AuditInput): Promise<void> {
-        await prisma.log.create({
+        await AuditLogger.logWithClient(prisma, input);
+    }
+
+    static async logWithClient(
+        client: AuditClient,
+        input: AuditInput
+    ): Promise<void> {
+        await client.log.create({
             data: {
                 usuarioId: input.usuarioId,
                 centroId: input.centroId,

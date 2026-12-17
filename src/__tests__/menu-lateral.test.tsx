@@ -1,9 +1,12 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 
 // components
 import { AppSidebarShell } from "@/shared/components/layout/app-sidebar-shell";
 import { aplanarMenu, construirMenu, esRutaActiva } from "@/shared/components/layout/menu";
+import { solicitarCierreSesionManual } from "@/modules/auth/utils/sincronizacion";
 
 vi.mock("next/navigation", () => ({
     usePathname: () => "/salidas/registros"
@@ -12,10 +15,27 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/modules/auth/actions/auth.action", () => ({
     cerrarSesion: vi.fn()
 }));
+vi.mock("@/modules/auth/components/control-inactividad-sesion", () => ({
+    ControlInactividadSesion: ({ children }: { children?: ReactNode }) => <>{children}</>
+}));
+vi.mock("@/modules/auth/utils/sincronizacion", () => ({
+    solicitarCierreSesionManual: vi.fn().mockResolvedValue(undefined)
+}));
+vi.mock("next-themes", () => ({
+    useTheme: () => ({ theme: "dark", setTheme: vi.fn() })
+}));
 
 function hrefs(rolId: string): string[] {
     return aplanarMenu(construirMenu(rolId)).map((item) => item.href);
 }
+
+const estadoActividad = {
+    sesionId: "sesion-1",
+    servidorAhoraMs: Date.now(),
+    ultimaActividadMs: Date.now(),
+    inactividadExpiraEnMs: Date.now() + 1_800_000,
+    absolutaExpiraEnMs: Date.now() + 28_800_000
+};
 
 describe("construirMenu", () => {
     it("agrupa entrada y salida con sus subopciones para el Administrador", () => {
@@ -64,6 +84,17 @@ describe("esRutaActiva", () => {
 });
 
 describe("AppSidebarShell", () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.stubGlobal("BroadcastChannel", undefined);
+        vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
     it("muestra los encabezados de grupo y marca la subopción activa", () => {
         render(
             <AppSidebarShell
@@ -76,6 +107,7 @@ describe("AppSidebarShell", () => {
                     bodegas: [],
                     imagen: null
                 }}
+                estadoActividad={estadoActividad}
             >
                 <div>Contenido</div>
             </AppSidebarShell>
@@ -85,5 +117,35 @@ describe("AppSidebarShell", () => {
         expect(screen.getByText("Gestión de salida")).toBeInTheDocument();
         expect(screen.queryByText("Nueva salida")).not.toBeInTheDocument();
         expect(screen.getAllByRole("link", { name: "Registros de salida" })[0]).toHaveClass("bg-teal-600");
+    });
+
+    it("conserva el perfil y el tema, y coordina el cierre manual desde el menú vigente", async () => {
+        const user = userEvent.setup();
+        render(
+            <AppSidebarShell
+                profile={{
+                    nombreCompleto: "Encargado Centro",
+                    email: "encargado@cmvalparaiso.cl",
+                    rol: "Encargado Centro",
+                    rolId: "R02",
+                    centro: "CESFAM Barón",
+                    bodegas: [],
+                    imagen: null
+                }}
+                estadoActividad={estadoActividad}
+            >
+                <div>Contenido</div>
+            </AppSidebarShell>
+        );
+
+        expect(screen.getByRole("button", { name: "Abrir perfil de Encargado Centro" })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Cerrar sesion" })).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole("button", { name: "Abrir perfil de Encargado Centro" }));
+        expect(screen.getByText("encargado@cmvalparaiso.cl")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Oscuro" })).toHaveAttribute("aria-pressed", "true");
+        await user.click(screen.getByRole("button", { name: "Cerrar sesión" }));
+
+        expect(solicitarCierreSesionManual).toHaveBeenCalledOnce();
     });
 });

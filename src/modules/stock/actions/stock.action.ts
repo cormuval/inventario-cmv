@@ -2,6 +2,7 @@
 
 // lib
 import { obtenerAlcanceInventario } from "@/shared/lib/inventario-alcance";
+import { requireSessionUser } from "@/shared/lib/auth";
 import { prisma } from "@/shared/lib/prisma";
 
 // types
@@ -70,6 +71,8 @@ export interface ListarStockResult {
 }
 
 export async function listarStock() {
+    await requireSessionUser();
+
     return prisma.stock.findMany({
         include: {
             producto: true,

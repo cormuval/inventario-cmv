@@ -16,6 +16,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/shared/components/ui
 
 // lib
 import { obtenerAlcanceInventario } from "@/shared/lib/inventario-alcance";
+import { requireRouteSessionUser } from "@/shared/lib/ruta-protegida";
 
 // utils
 import { formatDate } from "@/shared/utils/format";
@@ -40,6 +41,7 @@ function renderBadgeEstado(estado: string): React.ReactElement {
 }
 
 export default async function PedidoDetallePage({ params }: PedidoDetallePageProps): Promise<React.ReactElement> {
+    await requireRouteSessionUser();
     const { id } = await params;
     const pedido = await obtenerPedidoPorIdAction(id);
 

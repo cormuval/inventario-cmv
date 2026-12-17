@@ -22,10 +22,17 @@ describe("Estandarización de Mantenedores en Interfaz", () => {
         bodegas: ["Bodega Farmacia Central"],
         imagen: null
     };
+    const estadoActividad = {
+        sesionId: "sesion-1",
+        servidorAhoraMs: Date.now(),
+        ultimaActividadMs: Date.now(),
+        inactividadExpiraEnMs: Date.now() + 1_800_000,
+        absolutaExpiraEnMs: Date.now() + 28_800_000
+    };
 
     it("renderiza 'Mantenedores' en la barra lateral con enlace a /mantenedores", () => {
         render(
-            <AppSidebarShell profile={mockProfile}>
+            <AppSidebarShell profile={mockProfile} estadoActividad={estadoActividad}>
                 <div>Contenido principal</div>
             </AppSidebarShell>
         );
@@ -47,6 +54,7 @@ describe("Estandarización de Mantenedores en Interfaz", () => {
                     rol: "Visualizador Global Droguería",
                     rolId: "R08"
                 }}
+                estadoActividad={estadoActividad}
             >
                 <div>Contenido principal</div>
             </AppSidebarShell>

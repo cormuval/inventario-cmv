@@ -76,11 +76,30 @@ model Usuario {
     encargos   EncargadosBodega[] @relation("UsuarioEncargado")
     logs       Log[]
     pedidosSolicitados Pedido[]   @relation("PedidoSolicitante")
+    sesiones   SesionUsuario[]
 
     @@index([rolId])
     @@index([centroId])
     @@index([bodegaId])
     @@map("Usuario")
+}
+
+model SesionUsuario {
+    id              String    @id @default(cuid()) @map("ID_Sesion") @db.VarChar(255)
+    usuarioId       String    @map("ID_User") @db.VarChar(255)
+    creadaEn        DateTime  @default(now()) @map("Creada_En")
+    ultimaActividad DateTime  @map("Ultima_Actividad")
+      expiraEn        DateTime  @map("Expira_En")
+      revocadaEn      DateTime? @map("Revocada_En")
+      motivoRevocacion String?  @map("Motivo_Revocacion") @db.VarChar(32)
+      claveCierre     String?   @map("Clave_Cierre") @db.VarChar(64)
+      usuario         Usuario   @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+    @@index([usuarioId])
+    @@index([ultimaActividad])
+    @@index([expiraEn])
+    @@index([revocadaEn])
+    @@map("Sesion_Usuario")
 }
 
 model Unidad {

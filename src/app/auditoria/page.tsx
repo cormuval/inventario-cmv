@@ -12,13 +12,14 @@ import { AuditoriaVistaCliente } from "@/modules/auditoria/components/auditoria-
 import { AppLayout } from "@/shared/components/layout/app-layout";
 
 // lib
-import { puedeAdministrar, requireSessionUser } from "@/shared/lib/auth";
+import { puedeAdministrar } from "@/shared/lib/auth";
 import { obtenerRangoHoyChile } from "@/shared/utils/fechas";
+import { requireRouteSessionUser } from "@/shared/lib/ruta-protegida";
 
 export const dynamic = "force-dynamic";
 
 export default async function AuditoriaPage(): Promise<React.ReactElement> {
-    const sessionUser = await requireSessionUser();
+    const sessionUser = await requireRouteSessionUser();
 
     if (!puedeAdministrar(sessionUser.rol)) {
         redirect("/");

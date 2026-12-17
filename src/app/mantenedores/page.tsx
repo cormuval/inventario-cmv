@@ -6,7 +6,8 @@ import { Suspense } from "react";
 import { listarMantenedores } from "@/modules/mantenedores/actions/mantenedores.action";
 
 // lib
-import { puedeAdministrar, requireSessionUser } from "@/shared/lib/auth";
+import { puedeAdministrar } from "@/shared/lib/auth";
+import { requireRouteSessionUser } from "@/shared/lib/ruta-protegida";
 
 // components
 import { MantenedoresTabs } from "@/modules/mantenedores/components/mantenedores-tabs";
@@ -15,7 +16,7 @@ import { AppLayout } from "@/shared/components/layout/app-layout";
 export const dynamic = "force-dynamic";
 
 export default async function MantenedoresPage(): Promise<React.ReactElement> {
-    const sessionUser = await requireSessionUser();
+    const sessionUser = await requireRouteSessionUser();
 
     if (!puedeAdministrar(sessionUser.rol)) {
         redirect("/");

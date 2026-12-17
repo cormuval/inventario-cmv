@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/shared/components/ui
 
 // utils
 import { fechaHoyChile, leerFiltrosRegistros, parametrosDeFiltros, type ParametrosUrl } from "@/shared/utils/filtros-registros";
+import { requireRouteSessionUser } from "@/shared/lib/ruta-protegida";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,7 @@ interface RegistrosEntradaPageProps {
 }
 
 export default async function RegistrosEntradaPage({ searchParams }: RegistrosEntradaPageProps): Promise<React.ReactElement> {
+    await requireRouteSessionUser();
     const filtros = leerFiltrosRegistros(await searchParams, fechaHoyChile());
     const resultado = await listarRegistrosEntrada(filtros);
 

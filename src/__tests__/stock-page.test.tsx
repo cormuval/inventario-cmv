@@ -11,6 +11,9 @@ import StockPage from "@/app/stock/page";
 vi.mock("@/modules/stock/actions/stock.action", () => ({
     listarStockConsolidado: vi.fn()
 }));
+vi.mock("@/shared/lib/ruta-protegida", () => ({
+    requireRouteSessionUser: vi.fn().mockResolvedValue({})
+}));
 
 vi.mock("@/shared/components/layout/app-layout", () => ({
     AppLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div>

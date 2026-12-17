@@ -8,12 +8,14 @@ import type * as React from "react";
 import type { ReactNode } from "react";
 
 // components
+import { ControlInactividadSesion } from "@/modules/auth/components/control-inactividad-sesion";
 import { BotonNotificacionesPrestamos } from "@/shared/components/layout/boton-notificaciones-prestamos";
 import { aplanarMenu, construirMenu, esRutaActiva, type EnlaceMenu } from "@/shared/components/layout/menu";
 import { UserProfileMenu } from "@/shared/components/layout/user-profile-menu";
 import { Button } from "@/shared/components/ui/button";
 
 // types
+import type { EstadoActividadCliente } from "@/modules/auth/actions/auth.action";
 import type { NotificacionesPrestamoResultado } from "@/modules/orden-entrada/actions/notificaciones-prestamos.action";
 
 // utils
@@ -32,10 +34,11 @@ interface AppSidebarShellProps {
     children: ReactNode;
     profile: LayoutUserProfile;
     notificaciones?: NotificacionesPrestamoResultado;
+    estadoActividad: EstadoActividadCliente;
 }
 const STORAGE_KEY = "inventario-aps-sidebar-collapsed";
 
-export function AppSidebarShell({ children, profile, notificaciones }: AppSidebarShellProps): React.ReactElement {
+export function AppSidebarShell({ children, profile, notificaciones, estadoActividad }: AppSidebarShellProps): React.ReactElement {
     const pathname = usePathname();
     const [collapsed, setCollapsed] = useState(false);
     const [mounted, setMounted] = useState(false);
@@ -59,7 +62,8 @@ export function AppSidebarShell({ children, profile, notificaciones }: AppSideba
     const isCollapsed = mounted && collapsed;
 
     return (
-        <div className="min-h-screen bg-gradient-to-br from-background via-background to-accent/40 text-foreground">
+        <ControlInactividadSesion estadoInicial={estadoActividad}>
+            <div className="min-h-screen bg-gradient-to-br from-background via-background to-accent/40 text-foreground">
             <aside
                 className={cn(
                     "fixed inset-y-0 left-0 hidden border-r bg-card/95 shadow-sm backdrop-blur lg:flex lg:flex-col",
@@ -145,7 +149,7 @@ export function AppSidebarShell({ children, profile, notificaciones }: AppSideba
                         </div>
                         <div className="flex items-center gap-2">
                             <BotonNotificacionesPrestamos initialData={notificaciones} />
-                            <UserProfileMenu profile={profile} />
+                            <UserProfileMenu profile={profile} sesionId={estadoActividad.sesionId} />
                         </div>
                         <nav className="order-3 flex w-full gap-2 overflow-x-auto lg:hidden" aria-label="Navegación rápida">
                             {enlacesMoviles.map((item) => (
@@ -162,7 +166,8 @@ export function AppSidebarShell({ children, profile, notificaciones }: AppSideba
                 </header>
                 <main className="mx-auto max-w-7xl px-4 py-6 lg:px-8">{children}</main>
             </div>
-        </div>
+            </div>
+        </ControlInactividadSesion>
     );
 }
 

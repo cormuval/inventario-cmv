@@ -11,10 +11,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/shared/components/ui
 // lib
 import { puedeGestionarPedidos } from "@/shared/lib/auth";
 import { obtenerAlcanceInventario } from "@/shared/lib/inventario-alcance";
+import { requireRouteSessionUser } from "@/shared/lib/ruta-protegida";
 
 export const dynamic = "force-dynamic";
 
 export default async function NuevoPedidoPage(): Promise<React.ReactElement> {
+    await requireRouteSessionUser();
     const alcance = await obtenerAlcanceInventario();
     if (!puedeGestionarPedidos(alcance.usuario.rol)) {
         redirect("/pedidos");

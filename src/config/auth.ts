@@ -30,6 +30,30 @@ export const RUTAS_PUBLICAS = [RUTA_LOGIN] as const;
 /** Duracion maxima de la sesion, en segundos (8 horas). */
 export const DURACION_SESION_SEGUNDOS = 60 * 60 * 8;
 
+/** Margen criptografico para que el cliente confirme el cierre sin ampliar el plazo de negocio. */
+export const VENTANA_TECNICA_CIERRE_SEGUNDOS = 5 * 60;
+
+/** Tiempo de inactividad significativa permitido antes de cerrar la sesión. */
+export const INACTIVIDAD_SESION_SEGUNDOS = 1_800;
+
+/** Tiempo restante a partir del cual se muestra el aviso de inactividad. */
+export const AVISO_INACTIVIDAD_SEGUNDOS = 300;
+
+/** Tiempo restante a partir del cual el aviso de inactividad es urgente. */
+export const AVISO_URGENTE_SEGUNDOS = 60;
+
+/** Intervalo mínimo entre renovaciones persistentes de actividad. */
+export const INTERVALO_REGISTRO_ACTIVIDAD_SEGUNDOS = 60;
+
+/** Códigos allow-list para redirigir al login después del cierre de sesión. */
+export const CODIGO_CIERRE_SESION = {
+    INACTIVIDAD: "sesion_inactividad",
+    DURACION_MAXIMA: "sesion_duracion_maxima",
+    INVALIDA: "sesion_invalida"
+} as const;
+
+export type CodigoCierreSesion = (typeof CODIGO_CIERRE_SESION)[keyof typeof CODIGO_CIERRE_SESION];
+
 /** Motivos por los que se rechaza un inicio de sesion. */
 export const MOTIVO_RECHAZO = {
     DOMINIO: "dominio_no_autorizado",
