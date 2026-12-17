@@ -24,5 +24,5 @@ GREEN focalizado:
 
 ## Commits
 
-- Commit de implementación: `f801787` (`aislar-cierres-por-identidad-de-sesion`).
+- Commit de implementación: `34e4eaa` (`aislar-cierres-por-identidad-de-sesion`).
 - No se hizo push y no se modificaron Tasks 4–5.
