@@ -73,7 +73,7 @@ describe("UserProfileMenu", () => {
 
     it("muestra el nombre solo desde escritorio y expone todos los datos en el menú", async () => {
         const user = userEvent.setup();
-        render(<UserProfileMenu profile={profile} />);
+        render(<UserProfileMenu profile={profile} sesionId="sesion-1" />);
 
         const trigger = screen.getByRole("button", { name: "Abrir perfil de Daniela Soto" });
         expect(trigger).toHaveTextContent("DS");
@@ -97,7 +97,7 @@ describe("UserProfileMenu", () => {
 
     it("muestra el estado vacío cuando no hay bodegas asignadas", async () => {
         const user = userEvent.setup();
-        render(<UserProfileMenu profile={{ ...profile, bodegas: [], imagen: null }} />);
+        render(<UserProfileMenu profile={{ ...profile, bodegas: [], imagen: null }} sesionId="sesion-1" />);
 
         await user.click(screen.getByRole("button", { name: "Abrir perfil de Daniela Soto" }));
 
@@ -106,7 +106,7 @@ describe("UserProfileMenu", () => {
 
     it("muestra la foto cuando Google la carga correctamente", async () => {
         Object.defineProperty(window, "Image", { configurable: true, writable: true, value: ImagenControlada });
-        render(<UserProfileMenu profile={profile} />);
+        render(<UserProfileMenu profile={profile} sesionId="sesion-1" />);
 
         await waitFor(() => expect(ImagenControlada.ultima).not.toBeNull());
         await act(async () => {
@@ -122,7 +122,7 @@ describe("UserProfileMenu", () => {
 
     it("conserva las iniciales cuando falla la foto de Google", async () => {
         Object.defineProperty(window, "Image", { configurable: true, writable: true, value: ImagenControlada });
-        render(<UserProfileMenu profile={profile} />);
+        render(<UserProfileMenu profile={profile} sesionId="sesion-1" />);
 
         await waitFor(() => expect(ImagenControlada.ultima).not.toBeNull());
         await act(async () => {
@@ -136,7 +136,7 @@ describe("UserProfileMenu", () => {
     it("mantiene todo el menú desplazable y registra una lista larga de bodegas para navegación por teclado", async () => {
         const user = userEvent.setup();
         const bodegas = Array.from({ length: 12 }, (_, indice) => `Bodega asignada ${indice + 1}`);
-        render(<UserProfileMenu profile={{ ...profile, bodegas }} />);
+        render(<UserProfileMenu profile={{ ...profile, bodegas }} sesionId="sesion-1" />);
 
         await user.click(screen.getByRole("button", { name: "Abrir perfil de Daniela Soto" }));
 
@@ -157,7 +157,7 @@ describe("UserProfileMenu", () => {
         ["Sistema", "system"]
     ])("cambia a tema %s desde el menú real del perfil", async (label, value) => {
         const user = userEvent.setup();
-        render(<UserProfileMenu profile={profile} />);
+        render(<UserProfileMenu profile={profile} sesionId="sesion-1" />);
 
         await user.click(screen.getByRole("button", { name: "Abrir perfil de Daniela Soto" }));
         await user.click(screen.getByRole("button", { name: label }));
@@ -168,7 +168,7 @@ describe("UserProfileMenu", () => {
     it("hidrata el perfil con la preferencia inicial definida y marca ese tema como activo", async () => {
         theme = "light";
         const user = userEvent.setup();
-        render(<UserProfileMenu profile={profile} />);
+        render(<UserProfileMenu profile={profile} sesionId="sesion-1" />);
 
         await user.click(screen.getByRole("button", { name: "Abrir perfil de Daniela Soto" }));
 
@@ -183,7 +183,7 @@ describe("UserProfileMenu", () => {
     it("no marca un tema antes de que la preferencia esté disponible durante la hidratación", async () => {
         theme = undefined;
         const user = userEvent.setup();
-        render(<UserProfileMenu profile={profile} />);
+        render(<UserProfileMenu profile={profile} sesionId="sesion-1" />);
 
         await user.click(screen.getByRole("button", { name: "Abrir perfil de Daniela Soto" }));
 
@@ -195,7 +195,7 @@ describe("UserProfileMenu", () => {
 
     it("ejecuta el cierre de sesión al seleccionar la opción del menú", async () => {
         const user = userEvent.setup();
-        render(<UserProfileMenu profile={profile} />);
+        render(<UserProfileMenu profile={profile} sesionId="sesion-1" />);
 
         await user.click(screen.getByRole("button", { name: "Abrir perfil de Daniela Soto" }));
         const opcionCerrarSesion = screen.getByRole("button", { name: "Cerrar sesión" });

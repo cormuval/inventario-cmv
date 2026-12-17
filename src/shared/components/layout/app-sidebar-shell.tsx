@@ -149,7 +149,7 @@ export function AppSidebarShell({ children, profile, notificaciones, estadoActiv
                         </div>
                         <div className="flex items-center gap-2">
                             <BotonNotificacionesPrestamos initialData={notificaciones} />
-                            <UserProfileMenu profile={profile} />
+                            <UserProfileMenu profile={profile} sesionId={estadoActividad.sesionId} />
                         </div>
                         <nav className="order-3 flex w-full gap-2 overflow-x-auto lg:hidden" aria-label="Navegación rápida">
                             {enlacesMoviles.map((item) => (

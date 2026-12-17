@@ -24,11 +24,24 @@ import type { Session } from "next-auth";
 export type MotivoCierreSesion = MotivoRevocacionSesion;
 
 export interface EstadoActividadCliente {
+    sesionId: string;
     servidorAhoraMs: number;
     ultimaActividadMs: number;
     inactividadExpiraEnMs: number;
     absolutaExpiraEnMs: number;
 }
+
+export interface ResultadoSesionObsoleta {
+    estado: "obsoleta";
+}
+
+export type ResultadoRegistroActividadSesion =
+    | EstadoActividadCliente
+    | ResultadoSesionObsoleta;
+
+export type ResultadoCierreSesionManual =
+    | { estado: "cerrada" }
+    | ResultadoSesionObsoleta;
 
 export type ResultadoCierreSesionPorExpiracion =
     | { estado: "activa"; estadoActividad: EstadoActividadCliente }
@@ -37,7 +50,8 @@ export type ResultadoCierreSesionPorExpiracion =
           motivo: MotivoCierreSesion;
           revocacion: "propia" | "previa";
       }
-    | { estado: "invalida" };
+    | { estado: "invalida" }
+    | ResultadoSesionObsoleta;
 
 const ERROR_SESION_NO_VALIDA =
     "Sesion no valida. Vuelve a iniciar sesion con tu cuenta institucional.";
@@ -98,6 +112,7 @@ function crearEstadoActividad(
     const ultimaActividadMs = sesion.ultimaActividad.getTime();
 
     return {
+        sesionId: sesion.id,
         servidorAhoraMs,
         ultimaActividadMs,
         inactividadExpiraEnMs:
@@ -118,14 +133,6 @@ function tieneIdentidadSesion(
     );
 }
 
-async function revocarSesionActual(): Promise<void> {
-    const session = await auth();
-
-    if (tieneIdentidadSesion(session)) {
-        await revocarSesionPersistente(session.sesionId, session.user.id);
-    }
-}
-
 /** Limpia la cookie de Auth.js sin decidir la navegación del cliente. */
 async function limpiarSesionSinNavegar(): Promise<void> {
     await signOut({ redirect: false });
@@ -137,16 +144,44 @@ export async function iniciarSesionGoogle(): Promise<void> {
 }
 
 /** Cierra la sesion y vuelve al formulario de login. */
-export async function cerrarSesion(): Promise<void> {
+export async function cerrarSesion(
+    sesionIdEsperada?: string
+): Promise<ResultadoCierreSesionManual> {
+    const session = await auth();
+
+    if (
+        tieneIdentidadSesion(session) &&
+        sesionIdEsperada !== undefined &&
+        session.sesionId !== sesionIdEsperada
+    ) {
+        return { estado: "obsoleta" };
+    }
+
     try {
-        await revocarSesionActual();
+        if (tieneIdentidadSesion(session)) {
+            await revocarSesionPersistente(session.sesionId, session.user.id);
+        }
     } finally {
         await signOut({ redirectTo: RUTA_LOGIN });
     }
+
+    return { estado: "cerrada" };
 }
 
 /** Devuelve al cliente los plazos calculados desde el estado persistente validado. */
-export async function registrarActividadSesion(): Promise<EstadoActividadCliente> {
+export async function registrarActividadSesion(
+    sesionIdEsperada?: string
+): Promise<ResultadoRegistroActividadSesion> {
+    const session = await auth();
+
+    if (
+        tieneIdentidadSesion(session) &&
+        sesionIdEsperada !== undefined &&
+        session.sesionId !== sesionIdEsperada
+    ) {
+        return { estado: "obsoleta" };
+    }
+
     const contexto = await obtenerContextoSesion({ renovar: true });
 
     if (!contexto) {
@@ -156,6 +191,7 @@ export async function registrarActividadSesion(): Promise<EstadoActividadCliente
     const ultimaActividadMs = contexto.session.ultimaActividad.getTime();
 
     return {
+        sesionId: contexto.session.id,
         servidorAhoraMs: Date.now(),
         ultimaActividadMs,
         inactividadExpiraEnMs:
@@ -167,7 +203,8 @@ export async function registrarActividadSesion(): Promise<EstadoActividadCliente
 /** Revoca y cierra una sesión por uno de los dos motivos permitidos. */
 export async function cerrarSesionPorExpiracion(
     motivo: MotivoCierreSesion,
-    claveCierre?: string
+    claveCierre?: string,
+    sesionIdEsperada?: string
 ): Promise<ResultadoCierreSesionPorExpiracion> {
     if (motivo !== "inactividad" && motivo !== "duracion_maxima") {
         throw new Error("Motivo de cierre de sesión no válido.");
@@ -179,6 +216,13 @@ export async function cerrarSesionPorExpiracion(
     if (!tieneIdentidadSesion(session)) {
         await limpiarSesionSinNavegar();
         return { estado: "invalida" };
+    }
+
+    if (
+        sesionIdEsperada !== undefined &&
+        session.sesionId !== sesionIdEsperada
+    ) {
+        return { estado: "obsoleta" };
     }
 
     const ahora = new Date(Date.now());

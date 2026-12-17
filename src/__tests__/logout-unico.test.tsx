@@ -79,6 +79,7 @@ const AHORA = new Date("2026-12-16T12:00:00.000Z").getTime();
 
 function estadoActividad(): EstadoActividadCliente {
     return {
+        sesionId: "sesion-1",
         servidorAhoraMs: AHORA,
         ultimaActividadMs: AHORA,
         inactividadExpiraEnMs: AHORA + 30 * 60 * 1_000,

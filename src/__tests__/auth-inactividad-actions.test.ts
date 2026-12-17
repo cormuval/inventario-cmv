@@ -57,7 +57,8 @@ describe("acciones de inactividad de sesión", () => {
     });
 
     it("serializa el estado persistente con los cuatro timestamps del servidor", async () => {
-        await expect(registrarActividadSesion()).resolves.toEqual({
+        await expect(registrarActividadSesion("sesion-1")).resolves.toEqual({
+            sesionId: "sesion-1",
             servidorAhoraMs: new Date("2026-12-16T12:05:00.000Z").getTime(),
             ultimaActividadMs: ULTIMA_ACTIVIDAD.getTime(),
             inactividadExpiraEnMs: new Date("2026-12-16T12:30:00.000Z").getTime(),
@@ -94,6 +95,7 @@ describe("acciones de inactividad de sesión", () => {
         await expect(cerrarSesionPorExpiracion("inactividad")).resolves.toEqual({
             estado: "activa",
             estadoActividad: {
+                sesionId: "sesion-1",
                 servidorAhoraMs: new Date("2026-12-16T12:05:00.000Z").getTime(),
                 ultimaActividadMs: ULTIMA_ACTIVIDAD.getTime(),
                 inactividadExpiraEnMs: new Date("2026-12-16T12:30:00.000Z").getTime(),
@@ -315,6 +317,18 @@ describe("acciones de inactividad de sesión", () => {
         expect(orden).toEqual(["revocar", "signOut"]);
     });
 
+    it("devuelve obsoleto y no cierra cookie si el cierre manual pertenece a otra sesión", async () => {
+        authMock.mockResolvedValueOnce({
+            user: { id: "usuario-1" },
+            sesionId: "sesion-B"
+        });
+
+        await expect(cerrarSesion("sesion-A")).resolves.toEqual({ estado: "obsoleta" });
+
+        expect(revokeMock).not.toHaveBeenCalled();
+        expect(signOutMock).not.toHaveBeenCalled();
+    });
+
     it("acepta la identidad limitada solo para completar el cierre y no consulta el contexto de negocio", async () => {
         authMock.mockResolvedValueOnce({
             user: { id: "usuario-1" },
@@ -339,6 +353,29 @@ describe("acciones de inactividad de sesión", () => {
 
         expect(contextMock).not.toHaveBeenCalled();
         expect(signOutMock).toHaveBeenCalledWith({ redirect: false });
+    });
+
+    it("devuelve obsoleto y no revoca ni limpia cookie si cambió la sesión autenticada", async () => {
+        authMock.mockResolvedValueOnce({
+            user: { id: "usuario-1" },
+            sesionId: "sesion-B"
+        });
+        readSessionMock.mockResolvedValueOnce({
+            id: "sesion-B",
+            usuarioId: "usuario-1",
+            ultimaActividad: new Date("2026-12-16T11:34:59.000Z"),
+            expiraEn: EXPIRACION_ABSOLUTA,
+            revocadaEn: null,
+            motivoRevocacion: null,
+            claveCierre: null
+        });
+
+        await expect(
+            cerrarSesionPorExpiracion("inactividad", undefined, "sesion-A")
+        ).resolves.toEqual({ estado: "obsoleta" });
+
+        expect(revokeExpiredMock).not.toHaveBeenCalled();
+        expect(signOutMock).not.toHaveBeenCalled();
     });
 
     it("ejecuta signOut aunque la revocación de la sesión falle", async () => {

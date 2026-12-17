@@ -22,6 +22,7 @@ vi.mock("next/navigation", () => ({
 
 interface MensajeCanal {
     version: 1;
+    sesionId: string;
     tipo: "renovacion" | "cierre" | "cierre_manual";
     estado?: EstadoActividadCliente;
     motivo?: "inactividad" | "duracion_maxima";
@@ -64,6 +65,7 @@ let asignarUbicacion: ReturnType<typeof vi.fn>;
 
 function estadoInicial(overrides: Partial<EstadoActividadCliente> = {}): EstadoActividadCliente {
     return {
+        sesionId: "sesion-A",
         servidorAhoraMs: AHORA,
         ultimaActividadMs: AHORA,
         inactividadExpiraEnMs: AHORA + INACTIVIDAD,
@@ -157,6 +159,7 @@ describe("ControlInactividadSesion", () => {
     it("adopta el nuevo vencimiento confirmado y no cierra en el vencimiento anterior", async () => {
         const nuevoVencimiento = AHORA + 60 * 60 * 1_000;
         registrarActividadMock.mockImplementationOnce(async () => ({
+            sesionId: "sesion-A",
             servidorAhoraMs: Date.now(),
             ultimaActividadMs: Date.now(),
             inactividadExpiraEnMs: nuevoVencimiento,
@@ -176,7 +179,7 @@ describe("ControlInactividadSesion", () => {
             vi.advanceTimersByTime(30 * 60 * 1_000);
         });
         await flushPromises();
-        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad", expect.any(String));
+        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad", expect.any(String), "sesion-A");
     });
 
     it("renueva una vez por minuto con click, teclado y navegación, pero ignora mouse y scroll", async () => {
@@ -225,13 +228,14 @@ describe("ControlInactividadSesion", () => {
         await flushPromises();
 
         expect(cerrarExpiracionMock).toHaveBeenCalledTimes(1);
-        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad", expect.any(String));
+        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad", expect.any(String), "sesion-A");
         const cargas = setItem.mock.calls
             .filter(([clave]) => clave === "inventario-aps-inactividad-v1")
             .map(([, valor]) => JSON.parse(valor));
         expect(cargas).toEqual([
             {
                 version: 1,
+                sesionId: "sesion-A",
                 tipo: "cierre",
                 motivo: "inactividad"
             }
@@ -296,7 +300,7 @@ describe("ControlInactividadSesion", () => {
         });
         await flushPromises();
 
-        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad", expect.any(String));
+        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad", expect.any(String), "sesion-A");
     });
 
     it("mantiene visible el cierre automático y reintenta tras un rechazo", async () => {
@@ -418,7 +422,7 @@ describe("ControlInactividadSesion", () => {
             .filter(([clave]) => clave === "inventario-aps-inactividad-v1")
             .map(([, valor]) => JSON.parse(valor));
         expect(cierres).toEqual([
-            { version: 1, tipo: "cierre", motivo: "inactividad" }
+            { version: 1, sesionId: "sesion-A", tipo: "cierre", motivo: "inactividad" }
         ]);
     });
 
@@ -517,6 +521,7 @@ describe("ControlInactividadSesion", () => {
         registrarListeners.mockRestore();
         const nuevoVencimiento = AHORA + 60 * 60 * 1_000;
         registrarActividadMock.mockResolvedValueOnce({
+            sesionId: "sesion-A",
             servidorAhoraMs: AHORA,
             ultimaActividadMs: AHORA + 30 * 60 * 1_000,
             inactividadExpiraEnMs: nuevoVencimiento,
@@ -566,6 +571,24 @@ describe("ControlInactividadSesion", () => {
         segunda.unmount();
     });
 
+    it("ignora un cierre tardío de la sesión A cuando la pestaña ya opera con la sesión B", async () => {
+        render(<ControlInactividadSesion estadoInicial={estadoInicial({ sesionId: "sesion-A" })} />);
+        render(<ControlInactividadSesion estadoInicial={estadoInicial({ sesionId: "sesion-B" })} />);
+
+        act(() => {
+            CanalFalso.instancias[0]?.postMessage({
+                version: 1,
+                sesionId: "sesion-A",
+                tipo: "cierre_manual"
+            });
+        });
+        await flushPromises();
+
+        expect(cerrarSesionMock).not.toHaveBeenCalled();
+        expect(cerrarExpiracionMock).not.toHaveBeenCalled();
+        expect(asignarUbicacion).not.toHaveBeenCalled();
+    });
+
     it("sincroniza un cierre manual sin convertirlo en un motivo de expiración", async () => {
         const primera = render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
         render(<ControlInactividadSesion estadoInicial={estadoInicial()} />);
@@ -602,6 +625,7 @@ describe("ControlInactividadSesion", () => {
             CanalFalso.instancias[0]?.onmessage?.({
                 data: {
                     version: 1,
+                    sesionId: "sesion-A",
                     tipo: "renovacion",
                     estado: estadoInicial({
                         ultimaActividadMs: AHORA + 1 * 60 * 1_000,
@@ -620,7 +644,7 @@ describe("ControlInactividadSesion", () => {
             vi.advanceTimersByTime(5 * 60 * 1_000);
         });
         await flushPromises();
-        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad", expect.any(String));
+        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad", expect.any(String), "sesion-A");
     });
 
     it("no retrocede el reloj con igual actividad y un servidor anterior", async () => {
@@ -630,6 +654,7 @@ describe("ControlInactividadSesion", () => {
             CanalFalso.instancias[0]?.onmessage?.({
                 data: {
                     version: 1,
+                    sesionId: "sesion-A",
                     tipo: "renovacion",
                     estado: estadoInicial({
                         servidorAhoraMs: AHORA - 10 * 60 * 1_000,
@@ -645,7 +670,7 @@ describe("ControlInactividadSesion", () => {
         });
         await flushPromises();
 
-        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad", expect.any(String));
+        expect(cerrarExpiracionMock).toHaveBeenCalledWith("inactividad", expect.any(String), "sesion-A");
     });
     it("usa el fallback storage para recibir renovaciones sin BroadcastChannel", async () => {
         vi.stubGlobal("BroadcastChannel", undefined);
@@ -657,6 +682,7 @@ describe("ControlInactividadSesion", () => {
                     key: "inventario-aps-inactividad-v1",
                     newValue: JSON.stringify({
                         version: 1,
+                        sesionId: "sesion-A",
                         tipo: "renovacion",
                         estado: estadoInicial({ inactividadExpiraEnMs: nuevoVencimiento })
                     })
@@ -719,6 +745,7 @@ describe("ControlInactividadSesion", () => {
         registrarActividadMock.mockImplementationOnce(async () => {
             const servidorAhoraMs = Date.now();
             return estadoInicial({
+                sesionId: "sesion-A",
                 servidorAhoraMs,
                 ultimaActividadMs: servidorAhoraMs,
                 inactividadExpiraEnMs: servidorAhoraMs + INACTIVIDAD,
@@ -739,7 +766,7 @@ describe("ControlInactividadSesion", () => {
             vi.advanceTimersByTime(5 * 60 * 1_000);
         });
         await flushPromises();
-        expect(cerrarExpiracionMock).toHaveBeenCalledWith("duracion_maxima", expect.any(String));
+        expect(cerrarExpiracionMock).toHaveBeenCalledWith("duracion_maxima", expect.any(String), "sesion-A");
     });
 
     it("expone un diálogo accesible y no ofrece una salida implícita por escape o backdrop", async () => {

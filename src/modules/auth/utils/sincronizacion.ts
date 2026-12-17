@@ -11,26 +11,31 @@ export const CLAVE_STORAGE_INACTIVIDAD = "inventario-aps-inactividad-v1";
 export const EVENTO_CIERRE_SESION_MANUAL = "inventario-aps-solicitar-cierre-manual";
 
 export interface SolicitudCierreSesionManual {
+    sesionId: string;
     resolver: () => void;
     rechazador: (error: unknown) => void;
 }
 
 export interface MensajeSincronizacion {
     version: 1;
+    sesionId: string;
     tipo: "renovacion" | "cierre" | "cierre_manual";
     estado?: EstadoActividadCliente;
     motivo?: MotivoCierreSesion;
 }
 
 /** Solicita al controlador montado que coordine el cierre local y su difusión. */
-export function solicitarCierreSesionManual(_formData?: FormData): Promise<void> {
+export function solicitarCierreSesionManual(
+    sesionId: string,
+    _formData?: FormData
+): Promise<void> {
     if (typeof window === "undefined") {
         return Promise.resolve();
     }
 
     return new Promise<void>((resolver, rechazador) => {
         const evento = new CustomEvent<SolicitudCierreSesionManual>(EVENTO_CIERRE_SESION_MANUAL, {
-            detail: { resolver, rechazador },
+            detail: { sesionId, resolver, rechazador },
             cancelable: true
         });
 
@@ -40,20 +45,21 @@ export function solicitarCierreSesionManual(_formData?: FormData): Promise<void>
         // reutiliza fuera de ese contexto, conserva la difusión independiente
         // y ejecuta un logout local seguro.
         if (!evento.defaultPrevented) {
-            publicarCierreSesionManual();
-            void cerrarSesion().then(resolver, rechazador);
+            publicarCierreSesionManual(sesionId);
+            void cerrarSesion(sesionId).then(() => resolver(), rechazador);
         }
     });
 }
 
 /** Difunde un cierre voluntario sin asociarlo a una causa de expiración. */
-export function publicarCierreSesionManual(): void {
+export function publicarCierreSesionManual(sesionId: string): void {
     if (typeof window === "undefined") {
         return;
     }
 
     const mensaje: MensajeSincronizacion = {
         version: 1,
+        sesionId,
         tipo: "cierre_manual"
     };
 

@@ -30,6 +30,7 @@ function hrefs(rolId: string): string[] {
 }
 
 const estadoActividad = {
+    sesionId: "sesion-1",
     servidorAhoraMs: Date.now(),
     ultimaActividadMs: Date.now(),
     inactividadExpiraEnMs: Date.now() + 1_800_000,

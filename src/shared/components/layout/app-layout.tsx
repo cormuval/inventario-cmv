@@ -25,6 +25,7 @@ export async function AppLayout({ children }: { children: ReactNode }): Promise<
 
     const user = contexto.user;
     const estadoActividad = {
+        sesionId: contexto.session.id,
         servidorAhoraMs: Date.now(),
         ultimaActividadMs: contexto.session.ultimaActividad.getTime(),
         inactividadExpiraEnMs:

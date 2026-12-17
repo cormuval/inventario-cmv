@@ -55,6 +55,7 @@ describe("AppSidebarShell offline", () => {
                     imagen: null
                 }}
                 estadoActividad={{
+                    sesionId: "sesion-1",
                     servidorAhoraMs: AHORA,
                     ultimaActividadMs: AHORA - 31 * 60 * 1_000,
                     inactividadExpiraEnMs: AHORA - 1_000,

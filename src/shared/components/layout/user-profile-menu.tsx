@@ -15,7 +15,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/shared/components/ui/
 import { solicitarCierreSesionManual } from "@/modules/auth/utils/sincronizacion";
 import { obtenerIniciales } from "@/shared/utils/iniciales";
 
-export function UserProfileMenu({ profile }: { profile: LayoutUserProfile }): React.ReactElement {
+export function UserProfileMenu({
+    profile,
+    sesionId
+}: {
+    profile: LayoutUserProfile;
+    sesionId: string;
+}): React.ReactElement {
     const [cerrandoSesion, iniciarCierreSesion] = useTransition();
 
     return (
@@ -98,7 +104,7 @@ export function UserProfileMenu({ profile }: { profile: LayoutUserProfile }): Re
                     className="w-full justify-start gap-2 text-destructive hover:bg-destructive/10 hover:text-red-800 focus-visible:ring-2 focus-visible:ring-ring dark:text-red-300 dark:hover:text-red-300"
                     onClick={() => {
                         iniciarCierreSesion(async () => {
-                            await solicitarCierreSesionManual();
+                            await solicitarCierreSesionManual(sesionId);
                         });
                     }}
                 >

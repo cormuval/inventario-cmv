@@ -37,12 +37,12 @@ describe("fallback de sincronización de sesión", () => {
         const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => undefined);
         const removeItem = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => undefined);
 
-        publicarCierreSesionManual();
+        publicarCierreSesionManual("sesion-A");
 
         expect(CanalFallaAlPublicar.instancias[0]?.close).toHaveBeenCalledTimes(1);
         expect(setItem).toHaveBeenCalledWith(
             "inventario-aps-inactividad-v1",
-            JSON.stringify({ version: 1, tipo: "cierre_manual" })
+            JSON.stringify({ version: 1, sesionId: "sesion-A", tipo: "cierre_manual" })
         );
         expect(removeItem).toHaveBeenCalledWith("inventario-aps-inactividad-v1");
     });
@@ -50,7 +50,7 @@ describe("fallback de sincronización de sesión", () => {
     it("ejecuta logout local seguro si se usa antes de montar el controlador", async () => {
         vi.stubGlobal("BroadcastChannel", undefined);
 
-        await solicitarCierreSesionManual();
+        await solicitarCierreSesionManual("sesion-A");
 
         expect(cerrarSesionMock).toHaveBeenCalledTimes(1);
     });

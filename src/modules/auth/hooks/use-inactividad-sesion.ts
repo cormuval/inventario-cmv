@@ -61,11 +61,16 @@ function esEstadoActividadCliente(valor: unknown): valor is EstadoActividadClien
     const estado = valor as Record<string, unknown>;
 
     return [
+        estado.sesionId,
         estado.servidorAhoraMs,
         estado.ultimaActividadMs,
         estado.inactividadExpiraEnMs,
         estado.absolutaExpiraEnMs
-    ].every((campo) => typeof campo === "number" && Number.isFinite(campo));
+    ].every((campo, indice) =>
+        indice === 0
+            ? typeof campo === "string" && campo.length > 0
+            : typeof campo === "number" && Number.isFinite(campo)
+    );
 }
 
 function esMotivoCierre(valor: unknown): valor is MotivoCierreSesion {
@@ -86,8 +91,15 @@ function esMensajeSincronizacion(valor: unknown): valor is MensajeSincronizacion
         return false;
     }
 
+    if (typeof mensaje.sesionId !== "string" || mensaje.sesionId.length === 0) {
+        return false;
+    }
+
     if (mensaje.tipo === "renovacion") {
-        return esEstadoActividadCliente(mensaje.estado);
+        return (
+            esEstadoActividadCliente(mensaje.estado) &&
+            mensaje.estado.sesionId === mensaje.sesionId
+        );
     }
 
     return mensaje.tipo === "cierre_manual" || esMotivoCierre(mensaje.motivo);
@@ -139,6 +151,9 @@ export function useInactividadSesion(
 
     const aplicarEstado = useCallback((siguiente: EstadoActividadCliente): EstadoActividadCliente => {
         const estadoActual = estadoRef.current;
+        if (siguiente.sesionId !== estadoActual.sesionId) {
+            return estadoActual;
+        }
         if (
             siguiente.ultimaActividadMs < estadoActual.ultimaActividadMs ||
             (siguiente.ultimaActividadMs === estadoActual.ultimaActividadMs &&
@@ -201,8 +216,20 @@ export function useInactividadSesion(
             setCierreEnCurso(true);
             setCierreError(false);
 
-            void cerrarSesionPorExpiracion(motivo, claveCierreRef.current ?? undefined)
+            void cerrarSesionPorExpiracion(
+                motivo,
+                claveCierreRef.current ?? undefined,
+                estadoRef.current.sesionId
+            )
                 .then((resultado) => {
+                    if (resultado?.estado === "obsoleta") {
+                        cierreEnCursoRef.current = false;
+                        if (montadoRef.current) {
+                            setCierreEnCurso(false);
+                        }
+                        return;
+                    }
+
                     if (resultado?.estado === "activa") {
                         const estadoFresco = aplicarEstado(resultado.estadoActividad);
                         expiracionIniciadaRef.current = false;
@@ -229,7 +256,12 @@ export function useInactividadSesion(
                         !cierreDifundidoRef.current
                     ) {
                         cierreDifundidoRef.current = true;
-                        publicar({ version: 1, tipo: "cierre", motivo: motivoConfirmado });
+                        publicar({
+                            version: 1,
+                            tipo: "cierre",
+                            sesionId: estadoRef.current.sesionId,
+                            motivo: motivoConfirmado
+                        });
                     }
 
                     cierreEnCursoRef.current = false;
@@ -298,14 +330,23 @@ export function useInactividadSesion(
             setRenovando(true);
 
             try {
-                const confirmado = await registrarActividadSesion();
+                const confirmado = await registrarActividadSesion(estadoRef.current.sesionId);
+
+                if ("estado" in confirmado) {
+                    return;
+                }
 
                 if (!montadoRef.current || expiracionIniciadaRef.current) {
                     return;
                 }
 
                 const estadoConfirmado = aplicarEstado(confirmado);
-                publicar({ version: 1, tipo: "renovacion", estado: estadoConfirmado });
+                publicar({
+                    version: 1,
+                    tipo: "renovacion",
+                    sesionId: estadoConfirmado.sesionId,
+                    estado: estadoConfirmado
+                });
             } catch {
                 // Un fallo no extiende el plazo local; el reloj confirmado continúa avanzando.
             } finally {
@@ -337,7 +378,7 @@ export function useInactividadSesion(
 
         if (difundir && !cierreDifundidoRef.current) {
             cierreDifundidoRef.current = true;
-            publicarCierreSesionManual();
+            publicarCierreSesionManual(estadoRef.current.sesionId);
         }
 
         cierreEnCursoRef.current = true;
@@ -345,7 +386,10 @@ export function useInactividadSesion(
         setCierreError(false);
 
         try {
-            await cerrarSesion();
+            const resultado = await cerrarSesion(estadoRef.current.sesionId);
+            if (resultado?.estado === "obsoleta") {
+                return;
+            }
             cierreConfirmadoRef.current = true;
             if (montadoRef.current) {
                 setCierreEnCurso(false);
@@ -403,6 +447,10 @@ export function useInactividadSesion(
     useEffect(() => {
         const procesarMensaje = (valor: unknown): void => {
             if (!esMensajeSincronizacion(valor)) {
+                return;
+            }
+
+            if (valor.sesionId !== estadoRef.current.sesionId) {
                 return;
             }
 
@@ -485,6 +533,9 @@ export function useInactividadSesion(
             }
 
             const detalle = evento.detail as Partial<SolicitudCierreSesionManual> | undefined;
+            if (detalle?.sesionId !== estadoRef.current.sesionId) {
+                return;
+            }
             evento.preventDefault();
             void cerrarSesionManualInterno(true).then(detalle?.resolver, detalle?.rechazador);
         };
