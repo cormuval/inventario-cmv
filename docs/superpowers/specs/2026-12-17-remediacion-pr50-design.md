@@ -24,5 +24,6 @@ Dejar el cierre por inactividad integrable sobre el `main` vigente, sin perder p
 
 ## Seguridad y pruebas
 
-El servidor sigue siendo la autoridad. Toda operación de negocio requiere una sesión persistente activa. El cierre limitado valida usuario, sesión esperada y motivo antes de revocar o limpiar cookies. Las pruebas cubrirán middleware→Server Action, desconexión y reconexión, sesión anterior frente a sesión nueva, cambio de correo activo, auditoría idempotente y convivencia con perfil/tema.
+El servidor sigue siendo la autoridad. Toda operación de negocio requiere una sesión persistente activa. `cierrePendiente` autoriza exclusivamente acciones de cierre de la propia sesión: el cierre automático por inactividad o duración máxima, su limpieza/reintento de conectividad y el cierre manual coordinado. Nunca autoriza consultas ni mutaciones de negocio. El cierre limitado valida usuario, sesión esperada y motivo antes de revocar o limpiar cookies.
 
+La prohibición de registrar correo, token, cookie o clave idempotente aplica a los eventos de auditoría de `SesionUsuario`; no modifica la auditoría general preexistente de `Usuario` fuera de los cambios administrativos ya descritos. Las pruebas cubrirán middleware→Server Action, desconexión y reconexión, sesión anterior frente a sesión nueva, cambio de correo activo, auditoría idempotente y convivencia con perfil/tema.

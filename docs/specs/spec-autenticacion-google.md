@@ -128,10 +128,11 @@ sesion no valida. Los tokens antiguos emitidos sin `sesionId` se rechazan y requ
 iniciar sesion nuevamente.
 
 El canal de cierre es una excepcion limitada: un token con `cierrePendiente` solo puede
-completar `cerrarSesionPorExpiracion` o limpiar su propia cookie, después de comprobar
-usuario, `sesionId` y motivo en el servidor. No habilita ninguna consulta ni mutación de
-negocio. Un mensaje, solicitud o cookie con un `sesionId` distinto se considera obsoleto y
-no puede revocar ni limpiar la sesión vigente.
+completar acciones de cierre de su propia sesión —el cierre automático por inactividad o
+duración máxima, su limpieza o reintento al recuperar conectividad y el cierre manual
+coordinado— después de comprobar usuario, `sesionId` y motivo en el servidor. Nunca
+habilita ninguna consulta ni mutación de negocio. Un mensaje, solicitud o cookie con un
+`sesionId` distinto se considera obsoleto y no puede revocar ni limpiar la sesión vigente.
 
 La renovacion persistente se limita a una escritura por minuto. Las peticiones automaticas
 futuras pueden validar sin renovar para no mantener una sesion artificialmente activa.
@@ -191,7 +192,9 @@ produce un único evento `revocar` dentro de la misma transacción; la
 guarda atómica `revocadaEn = null` hace que reintentos, carreras y cierres obsoletos no
 dupliquen el evento. El evento identifica solo `SesionUsuario` y su ID, el usuario y, para
 el cierre, el motivo (`manual`, `inactividad`, `duracion_maxima` o `cambio_correo`). No se
-registran correo, token, cookie, clave idempotente ni otros secretos.
+registran correo, token, cookie, clave idempotente ni otros secretos en eventos de
+`SesionUsuario`. Esta prohibición es específica de esos eventos y no altera la auditoría
+general preexistente de `Usuario`, salvo los cambios administrativos ya descritos.
 
 ## 8. Datos iniciales
 

@@ -220,10 +220,8 @@ describe("sesiones persistentes individuales", () => {
             entidadId: SESION_ID,
             detalle: { motivo: "duracion_maxima" }
         });
-        expect(AuditLogger.logWithClient).not.toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({ detalle: expect.stringContaining("clave-privada") })
-        );
+        const payload = vi.mocked(AuditLogger.logWithClient).mock.calls[0]?.[1];
+        expect(JSON.stringify(payload)).not.toMatch(/correo|token|cookie|clave/i);
 
         vi.mocked(AuditLogger.logWithClient).mockClear();
         updateMany.mockResolvedValue({ count: 0 });
